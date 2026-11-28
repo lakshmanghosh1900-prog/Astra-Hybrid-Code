@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0.0",
+  "artifact_type": "ASTRA_CODER_STAGE_AUTHORIZATION",
+  "artifact_status": "DRAFT_UNSIGNED",
+  "authorization": {
+    "authorization_id": "DRAFT-auth-stage17-prompt-cache-tiered-memory",
+    "repository": "lakshmanghosh1900-prog/Astra-Hybrid-Code",
+    "target_branch": "main",
+    "base_commit_sha": "93dcfa95429f84be15fcfb6b2a39302f981fbc73",
+    "stage": "17",
+    "scope": "PROMPT_CACHING_AND_TIERED_CONVERSATION_MEMORY",
+    "issued_at_utc": null,
+    "expires_at_utc": null,
+    "human_approver": {
+      "name": "Lakshman Ghosh",
+      "identity": null,
+      "role": "Human Sovereign Root",
+      "verification_method": "existing-authorized-Ed25519-key"
+    },
+    "approved_actions": [
+      "STAGE_17_IMPLEMENTATION_ON_DEDICATED_BRANCH",
+      "STAGE_17_ACCEPTANCE_TESTS",
+      "STAGE_17_CONFIGURED_VERIFICATION",
+      "STAGE_17_SINGLE_PULL_REQUEST_TO_MAIN",
+      "STAGE_17_MERGE_ONLY_AFTER_ALL_GATES_PASS"
+    ],
+    "file_allowlist": [
+      "src/astra_coder/prompt_context.py",
+      "src/astra_coder/session_memory.py",
+      "src/astra_coder/persistence.py",
+      "src/astra_coder/gateway.py",
+      "src/astra_coder/config.py",
+      "src/astra_coder/free_cascade.py",
+      ".env.example",
+      "tests/test_prompt_context.py",
+      "tests/test_session_memory.py",
+      "tests/test_gateway.py",
+      "tests/test_persistence.py",
+      "docs/runbook-stage17-prompt-cache.md"
+    ],
+    "required_tests": [
+      "pytest",
+      "ruff check .",
+      "configured type checker",
+      "configured secret scan",
+      "PR CI: all required checks successful with zero pending or failing checks",
+      "prefix byte-identity and tool-sort determinism",
+      "24,000-token default threshold and configurable threshold behavior",
+      "structured compaction and last-four-complete-turn retention",
+      "historical tool-output pruning and latest-turn tool-output preservation",
+      "atomic checkpoint persistence and failure atomicity",
+      "provider cache telemetry and unsupported-provider fallback",
+      "existing gateway routing, auth, redaction, retry, budget, and paid-provider opt-in regressions"
+    ],
+    "branch_policy": {
+      "branch": "feat/stage17-prompt-cache-tiered-memory",
+      "pull_request_base": "main",
+      "one_stage_one_branch_one_pr": true,
+      "explicit_file_staging_only": true,
+      "merge_method": "merge_commit_only",
+      "require_clean_mergeable_pr": true
+    },
+    "prohibited_actions": [
+      "DIRECT_COMMIT_TO_MAIN",
+      "FORCE_PUSH",
+      "ADMIN_MERGE",
+      "SQUASH_OR_REBASE",
+      "TAG_RELEASE_DEPLOY_OR_PRODUCTION_ENABLEMENT",
+      "MODIFY_AUTHORIZATION_OR_SELF_ISSUE_APPROVAL",
+      "MODIFY_STAGE07_OR_STAGE05B_EVIDENCE",
+      "MODIFY_PR11_OR_PROTECTED_ARTIFACTS",
+      "CHANGE_EXECUTION_AUTHORITY_OR_REA_POLICY",
+      "CHANGE_PROVIDER_ROUTING_OR_PAID_PROVIDER_POLICY",
+      "ADD_UNAPPROVED_FILES_OR_SCOPE",
+      "COMMIT_SECRETS_OR_CREDENTIALS",
+      "CLAIM_UNMEASURED_CACHE_SAVINGS",
+      "CLAIM_CERTIFICATION_WITHOUT_REQUIRED_EVIDENCE"
+    ],
+    "approval_decision": "PENDING_HUMAN_SIGNATURE",
+    "proposal_reference": "docs/proposals/STAGE17-PROMPT-CACHE-TIERED-MEMORY-PROPOSED.md"
+  },
+  "cryptographic_proof": {
+    "algorithm": "Ed25519",
+    "key_id": null,
+    "signed_payload_sha256": null,
+    "signature": null,
+    "signature_verified": false
+  },
+  "governance": {
+    "executor_can_authorize_self": false,
+    "human_approval_required": true,
+    "fail_closed": true,
+    "revocable": true
+  },
+  "validation": {
+    "status": "NOT_VALIDATED",
+    "validated_by": null,
+    "validated_at_utc": null
+  },
+  "operator_instructions": [
+    "Review and approve the exact proposal and file allowlist.",
+    "Set issued_at_utc, expires_at_utc, human identity, and approved decision.",
+    "Canonicalize the exact authorization payload using the repository's established signing procedure.",
+    "Compute SHA-256 over the exact canonical payload and sign it with the authorized Human Sovereign Root Ed25519 private key.",
+    "Populate cryptographic_proof only with the actual signing output; do not fabricate or copy an existing signature.",
+    "Verify the signature against the authorized public key and exact payload before changing artifact_status to APPROVED.",
+    "Only after canonical roadmap inclusion and successful signature verification may Stage 17 implementation begin."
+  ]
+}
