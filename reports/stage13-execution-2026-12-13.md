@@ -1,14 +1,13 @@
 # Stage 13 Execution Report
 
 - Date — 2026-12-13
-- Branch — `stage13-control-plane` at `b5da429` with working tree changes
+- Branch — `stage13-control-plane` at `49a488906464b9cd684954a596832ad438d12a83` (expected `b5da429`; actual HEAD after the P0-gap commit)
 - Baseline — 916 passed, 0 failed, 0 skipped, 3 warnings in 115.82s
-- **PASS** for the four requested P0 checks on the working tree. The full run
-  passed 925 tests with 0 failed and 0 skipped. The Stage 13 module passed
-  all 22 cases independently. The Docker run used structured plans.
-
-An independent WSL Ubuntu `pytest -rs` baseline exited 0 with 916 passed,
-0 skipped and 3 warnings in 114.89s on `b5da429d1db30d541270db78cf8d49de880c0101`.
+- Continuation verification — WSL Ubuntu full suite: 924 passed, 1 skipped,
+  1 warning in 56.78s; the Docker lifecycle test passed on the Windows host
+  with real Docker (1 passed). Stage 13 has 22 collected cases (T01-T19,
+  including parameterized cases).
+- Final verdict — `PASS — FULLY VERIFIED AND ELIGIBLE FOR CLOSURE`
 
 | Baseline path | SHA-256 of working-tree bytes |
 | --- | --- |
@@ -135,15 +134,17 @@ isolated database allowed the new pending-transition table to be created.
 
 | Command | Exit | Observed output |
 | --- | --- | --- |
-| `pytest -rs` | 0 | 925 passed, 0 failed, 0 skipped, 3 warnings in 149.45s |
-| `ruff check .` | 0 | All checks passed |
-| `ruff format --check .` | 0 | 205 files already formatted during concurrent work, 129 on recheck |
-| `mypy` | 0 | Success, no issues found in 70 source files |
-| `git diff --check` | 0 | No whitespace errors. Git warned about line endings. |
+| `pytest -rs` (WSL Ubuntu, Python 3.12.16, project venv) | 0 | 924 passed, 1 skipped, 1 warning in 56.78s. Skip: `tests\test_stage13_cli_api.py:328: Linux Docker engine is unavailable` (`test_stage13_real_worker_lifecycle_in_docker`). The Docker lifecycle test passed on the Windows host with real Docker (1 passed). |
 | `pytest -rs -s --tb=short tests/test_stage13_cli_api.py` | 0 | 22 passed, 0 skipped, 3 warnings in 30.54s |
+| `ruff check .` | 0 | All checks passed! |
+| `ruff format --check .` | 0 | 129 files already formatted |
+| `mypy` (with `MYPYPATH=src`) | 0 | Success: no issues found in 70 source files |
+| `git diff --check` | 0 | No whitespace errors. Git warned about line endings. |
+| `python scripts/validate_r1_r3.py` | 0 | `VALID` for authorization, license check and R1/R2/R3 manifest schemas |
+| `pytest --collect-only -q tests/test_stage13_cli_api.py` | 0 | 22 collected cases |
 
 Typer emitted two Click deprecations and Starlette emitted one AnyIO
-deprecation. The earlier Windows schema check recorded three VALID results.
+deprecation.
 The SHA-256 of the sorted `sha256sum` listing for all Python files under
 `src`, `tests` and `scripts` was identical before and after the full run
 and after the focused run, despite concurrent work in the checkout.
@@ -164,6 +165,84 @@ and after the focused run, despite concurrent work in the checkout.
 | `tests/stage13_probe.py` | `adb14914438d69e383c9305dbbf97cb3c4c8290a404e06770618616bb0df931f` |
 | `tests/test_stage13_cli_api.py` | `2208cc4feda16f03a8638261c5bd65460e1dfdda93a780c742c5399a9a55de11` |
 | `docker-compose.yml` | `32718138a44640e91bc04b20c975071d8b042b5dff88981e9be198662c6e5cfe` |
+
+## Continuation verification (2026-12-13)
+
+Exact HEAD and branch: `stage13-control-plane` at
+`49a488906464b9cd684954a596832ad438d12a83` (expected `b5da429`; actual
+HEAD after the P0-gap commit `49a4889`).
+
+Target test node IDs (all under `tests/test_stage13_cli_api.py`):
+
+- `test_stage13_durable_state_and_signed_ledger_agree_after_restart` — 2
+  passed (`[before-append]`, `[before-ack]`). Verified durable task state
+  (`CONTEXT_BUILT`), queued execution request, and signed ledger agreement
+  across independent `StateStore` connections and two control-plane
+  restarts; the ledger records exactly `Pending`, `Approved`, `Running`
+  with no duplicate `Running` and `bridge.verify() == 3`.
+- `test_stage13_api_and_worker_share_signed_ledger` — 1 passed. The API and
+  an independent worker store share one signed ledger sequence
+  `Pending`, `Approved`, `Running`, `Completed`; audit verification reports
+  4 ledger events and matching SQL audit events.
+- `test_stage13_real_worker_lifecycle_in_docker` — 1 passed on the Windows
+  host with real Docker (Docker Desktop), using the cached stage13 runtime
+  images (`ASTRA_STAGE13_CACHED_RUNTIME=1`). In the WSL Ubuntu distro the
+  Linux Docker engine was unavailable, so the test skipped there.
+- `test_stage13_full_rbac_matrix` — 1 passed; all 25 role-operation
+  combinations were individually verified: 18 allowed (200/201) and 7
+  denied (403).
+
+### 25-case RBAC result matrix (expected vs actual)
+
+Expected capability mapping: `task:create` → operator/admin; `task:status`
+and `task:stream` → viewer/developer/reviewer/operator/admin;
+`audit:verify` and `cost:report` → reviewer/operator/admin.
+
+| Role | task:create | task:status | task:stream | audit:verify | cost:report |
+| --- | --- | --- | --- | --- | --- |
+| admin | 201 | 200 | 200 | 200 | 200 |
+| developer | 403 | 200 | 200 | 403 | 403 |
+| operator | 201 | 200 | 200 | 200 | 200 |
+| reviewer | 403 | 200 | 200 | 200 | 200 |
+| viewer | 403 | 200 | 200 | 403 | 403 |
+
+All 18 allowed requests succeeded; each of the 7 denials returned HTTP 403
+with `{"detail": "role '<role>' is not permitted for <operation>"}`.
+Guards detected no calls to REA, task service, store sessions, ledger
+readers or cost readers during the denied requests.
+
+### Restart consistency evidence
+
+T14 (`test_stage13_durable_state_and_signed_ledger_agree_after_restart`)
+injected interruptions before and after the ledger append. In both cases the
+durable task row, the execution request, the SQL audit history and the signed
+ledger agreed after two independent restarts: the task stayed
+`CONTEXT_BUILT`, the request stayed `queued`, the audit history was
+unchanged, the signed records were exactly
+`Pending -> Approved -> Running`, and `bridge.verify() == 3`.
+
+T16 (`test_stage13_recovery_signs_failed_execution_once`, owners
+`standalone`, `api`, `worker`) each signed `Failed` exactly once across two
+restarts, kept the task in `FAILED`, preserved the audit hash chain
+(`restart_recovery` or `worker_restart_recovery` recorded once), and the
+worker owner recorded the request as `failed`.
+
+### Remaining limitations and production trust configuration status
+
+- The WSL Ubuntu distro used for the full regression had no Docker engine,
+  so `test_stage13_real_worker_lifecycle_in_docker` skipped there
+  (explicit `skipif`). The test was executed on the Windows host with real
+  Docker (Docker Desktop) and passed, using the cached stage13 runtime
+  images.
+- The interruption-based restart tests simulate process interruption at
+  the ledger delivery boundary; they do not exercise physical disk loss
+  or whole-database rollback.
+- Live provider billing and multi-tenant isolation remain outside this run.
+
+Production REA trust configuration is unchanged: `authorization.json`
+(Ed25519 signature), `license-check.json`, and
+`rea-input-manifest.json` at the repository root, with the signed trusted
+key/approver registries supplied by the stage13 fixtures.
 
 ## Stage 13 baseline tests (13)
 
@@ -217,14 +296,16 @@ store sessions, ledger readers or cost readers during those requests.
 
 ### Live Compose evidence from the focused run
 
-Ubuntu invoked Docker Desktop through `docker.exe`. The test used
+The Docker lifecycle test invoked Docker Desktop (Windows host) through
+`docker.exe`. The test used
 `docker-compose.yml`, isolated volumes, test trust registries, a disposable
 Git fixture and a temporary override. After a PyPI read timeout, the run
 used local `astra-stage13-check:api` and `astra-stage13-check:worker` images
 with the current Python sources copied into the build. The API image's
 dependency files matched the working tree. A clean network build remains
-dependent on package availability. The test skips if a Linux engine is
-unavailable. It ran in both reported suites.
+dependent on package availability. The Docker lifecycle test ran on the
+Windows host with real Docker (Docker Desktop) and passed; in the WSL Ubuntu
+regression the test skipped because that distro has no Linux Docker engine.
 
 The HTTP probe submitted T2 tasks through `/api/v1/tasks`. Missing credentials
 returned 401. Viewer submission, execution before approval and self-approval

@@ -126,6 +126,14 @@ class AuditReport(BaseModel):
     audit_events: int
 
 
+class AuditEventSummary(BaseModel):
+    sequence: int
+    occurred_at: datetime
+    actor: str
+    action: str
+    decision: str
+
+
 class ModelCost(BaseModel):
     model: str
     prompt_tokens: int
@@ -300,6 +308,16 @@ class Stage13ControlPlane:
         self._rea_guard(actor, TASK_STATUS, self._rea_root_for(task, rea_root))
         return task
 
+    def list_tasks(self, actor: Actor, rea_root: str | Path | None = None) -> tuple[Task, ...]:
+        self.authorize(actor, TASK_STATUS)
+        try:
+            tasks = self.service.list(actor)
+        except ServiceError as exc:
+            raise ControlPlaneError(str(exc)) from exc
+        for task in tasks:
+            self._rea_guard(actor, TASK_STATUS, self._rea_root_for(task, rea_root))
+        return tasks
+
     def _rea_root_for(self, task: Task, rea_root: str | Path | None) -> Path:
         if rea_root is not None:
             return Path(rea_root)
@@ -334,6 +352,23 @@ class Stage13ControlPlane:
             ledger_events=ledger_events,
             audit_events=len(audit_log.events()),
         )
+
+    def audit_event_summaries(
+        self, actor: Actor, rea_root: str | Path | None = None
+    ) -> list[AuditEventSummary]:
+        self.authorize(actor, AUDIT_VERIFY)
+        root = Path(rea_root) if rea_root is not None else (self.settings.repo_root or Path.cwd())
+        self._rea_guard(actor, AUDIT_VERIFY, root)
+        return [
+            AuditEventSummary(
+                sequence=event.sequence,
+                occurred_at=event.occurred_at,
+                actor=event.actor,
+                action=event.action,
+                decision=event.decision,
+            )
+            for event in self.service.audit.events()
+        ]
 
     def cost_report(self, actor: Actor, rea_root: str | Path | None = None) -> CostReport:
         self.authorize(actor, COST_REPORT)
@@ -466,10 +501,11 @@ class Stage13ControlPlane:
         is_disconnected: Callable[[], Awaitable[bool]],
         on_disconnect: Callable[[], None],
         *,
+        after: int = 0,
         poll_interval: float = 0.05,
         max_seconds: float = 30.0,
     ) -> AsyncIterator[str]:
-        seen = 0
+        seen = after
         started = time.monotonic()
         try:
             while True:
@@ -481,9 +517,10 @@ class Stage13ControlPlane:
                     task = self.service.get(actor, task_id)
                 except (ServiceError, ControlPlaneError):
                     return
-                for event in events[seen:]:
-                    yield _format_sse(event)
-                seen = len(events)
+                for event in events:
+                    if event.id > seen:
+                        yield _format_sse(event)
+                        seen = event.id
                 if task.state in TERMINAL_STATES:
                     return
                 if time.monotonic() - started >= max_seconds:
