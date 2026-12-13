@@ -1,11 +1,32 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import { Dashboard } from "./Dashboard";
+import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useState } from "react";
+import Link from "next/link";
+import { denied } from "../lib/api";
+import { canAccessAuditAndCost, isDashboardRole, type DashboardRole } from "../lib/roles";
 
 type AuthState = "loading" | "anonymous" | "authenticated" | "error";
+export type DashboardIdentity = { actorId: string; role: DashboardRole };
+
+const DashboardIdentityContext = createContext<DashboardIdentity | null>(null);
+
+export function useDashboardIdentity(): DashboardIdentity {
+  const identity = useContext(DashboardIdentityContext);
+  if (!identity) throw new Error("Dashboard identity is unavailable.");
+  return identity;
+}
+
+function dashboardIdentity(value: unknown): DashboardIdentity | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const session = value as { actorId?: unknown; role?: unknown };
+  if (typeof session.actorId !== "string" || !session.actorId || !isDashboardRole(session.role)) {
+    return undefined;
+  }
+  return { actorId: session.actorId, role: session.role };
+}
 
 async function responseMessage(response: Response, fallback: string): Promise<string> {
+  if (response.status === 401 || response.status === 403) return denied(response.status);
   try {
     const body = await response.json() as { detail?: unknown };
     return typeof body.detail === "string" ? body.detail : fallback;
@@ -21,22 +42,37 @@ function csrfToken(): string | undefined {
     .map((cookie) => cookie.trim())
     .find((cookie) => cookie.startsWith(prefix))
     ?.slice(prefix.length);
-  return value ? decodeURIComponent(value) : undefined;
+  try {
+    return value ? decodeURIComponent(value) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
-export function AuthGate() {
+export function AuthGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>("loading");
   const [loginToken, setLoginToken] = useState("");
+  const [identity, setIdentity] = useState<DashboardIdentity>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
     void fetch("/api/auth/session", { credentials: "same-origin", cache: "no-store" })
-      .then((response) => {
+      .then(async (response) => {
         if (!active) return;
-        setState(response.ok ? "authenticated" : response.status === 401 ? "anonymous" : "error");
-        if (!response.ok && response.status !== 401) setError("Dashboard authentication is unavailable.");
+        if (response.status === 401) {
+          setState("anonymous");
+          return;
+        }
+        const session = response.ok ? dashboardIdentity(await response.json()) : undefined;
+        if (!session) {
+          setState("error");
+          setError(response.status === 403 ? denied(403) : "Dashboard authentication or API identity is unavailable.");
+          return;
+        }
+        setIdentity(session);
+        setState("authenticated");
       })
       .catch(() => {
         if (active) {
@@ -65,6 +101,13 @@ export function AuthGate() {
         setState("anonymous");
         return;
       }
+      const session = dashboardIdentity(await response.json());
+      if (!session) {
+        setError("Dashboard authentication or API identity is unavailable.");
+        setState("error");
+        return;
+      }
+      setIdentity(session);
       setLoginToken("");
       setState("authenticated");
     } catch {
@@ -89,6 +132,7 @@ export function AuthGate() {
         setError(await responseMessage(response, "Logout failed."));
         return;
       }
+      setIdentity(undefined);
       setState("anonymous");
     } catch {
       setError("Dashboard authentication is unavailable.");
@@ -102,7 +146,7 @@ export function AuthGate() {
     return <main className="mx-auto min-h-screen max-w-2xl px-6 py-16"><p role="status">Checking dashboard session…</p></main>;
   }
 
-  if (state !== "authenticated") {
+  if (state !== "authenticated" || !identity) {
     return <main className="mx-auto min-h-screen max-w-md px-6 py-16">
       <h1 className="text-3xl font-bold">Astra Coder</h1>
       <p className="mt-2 text-slate-400">Sign in to review tasks and independent evidence.</p>
@@ -125,12 +169,20 @@ export function AuthGate() {
     </main>;
   }
 
-  return <>
-    <div className="mx-auto flex max-w-7xl justify-end px-6 pt-4">
+  return <DashboardIdentityContext.Provider value={identity}>
+    <nav aria-label="Dashboard navigation" className="flex h-12 items-center gap-3 overflow-x-auto whitespace-nowrap border-b border-zinc-800 px-4 text-sm">
+      <Link href="/" className="font-bold text-cyan-300">&gt;_ Astra</Link>
+      <Link href="/tasks" className="text-sm hover:text-sky-300">Tasks</Link>
+      {canAccessAuditAndCost(identity.role) && <>
+        <Link href="/audit" className="text-sm hover:text-sky-300">Audit</Link>
+        <Link href="/cost" className="text-sm hover:text-sky-300">Cost</Link>
+      </>}
+      <span className="ml-auto text-xs text-slate-400">Role: {identity.role}</span>
       <button type="button" onClick={() => void logout()} disabled={busy} className="rounded-md border border-slate-700 px-3 py-2 text-sm disabled:opacity-60">
         {busy ? "Signing out…" : "Sign out"}
       </button>
-    </div>
-    <Dashboard />
-  </>;
+    </nav>
+    {error && <p role="alert">{error}</p>}
+    {children}
+  </DashboardIdentityContext.Provider>;
 }

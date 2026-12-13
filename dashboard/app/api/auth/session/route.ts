@@ -11,7 +11,12 @@ export async function GET(request: Request): Promise<Response> {
       );
     }
     return Response.json(
-      { authenticated: true, expiresAt: session.expiresAt },
+      {
+        authenticated: true,
+        expiresAt: session.expiresAt,
+        actorId: session.actorId,
+        role: session.role,
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch {

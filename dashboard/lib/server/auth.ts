@@ -1,4 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { isDashboardRole, type DashboardRole } from "../roles";
 
 export const SESSION_COOKIE = "astra_dashboard_session";
 export const CSRF_COOKIE = "astra_dashboard_csrf";
@@ -17,9 +18,44 @@ export type DashboardSession = {
   sessionId: string;
   csrfToken: string;
   expiresAt: number;
+  actorId: string;
+  role: DashboardRole;
 };
 
+export type DashboardPrincipal = { actorId: string; role: DashboardRole };
+
 type SignedSession = Pick<DashboardSession, "sessionId" | "expiresAt">;
+
+export async function resolveDashboardPrincipal(
+  config: DashboardAuthConfig,
+): Promise<DashboardPrincipal> {
+  let response: Response;
+  try {
+    response = await fetch(`${config.apiUrl}/api/v1/session`, {
+      headers: { Authorization: `Bearer ${config.apiToken}`, Accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
+      redirect: "error",
+    });
+  } catch {
+    throw new Error("The Stage 13 API identity could not be verified.");
+  }
+  if (!response.ok) throw new Error("The Stage 13 API identity could not be verified.");
+  let identity: unknown;
+  try {
+    identity = await response.json();
+  } catch {
+    throw new Error("The Stage 13 API identity could not be verified.");
+  }
+  if (typeof identity !== "object" || identity === null) {
+    throw new Error("The Stage 13 API identity could not be verified.");
+  }
+  const value = identity as { actor_id?: unknown; role?: unknown };
+  if (typeof value.actor_id !== "string" || !value.actor_id || !isDashboardRole(value.role)) {
+    throw new Error("The Stage 13 API identity could not be verified.");
+  }
+  return { actorId: value.actor_id, role: value.role };
+}
 
 function parsePositiveInteger(value: string | undefined, fallback: number): number {
   const parsed = Number.parseInt(value ?? "", 10);
@@ -29,7 +65,8 @@ function parsePositiveInteger(value: string | undefined, fallback: number): numb
 export function loadDashboardAuthConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): DashboardAuthConfig {
-  const apiUrl = environment.ASTRA_API_URL?.trim() || "http://127.0.0.1:8000";
+  const base = environment.NEXT_PUBLIC_API_BASE_URL?.trim();
+  const apiUrl = environment.ASTRA_API_URL?.trim() || (base?.startsWith("/") ? undefined : base) || "http://127.0.0.1:8000";
   const dashboardOrigin = environment.ASTRA_DASHBOARD_ORIGIN?.trim() || "";
   const apiToken = environment.ASTRA_DASHBOARD_API_TOKEN?.trim() || "";
   const loginToken = environment.ASTRA_DASHBOARD_LOGIN_TOKEN?.trim() || "";
@@ -186,13 +223,20 @@ export class DashboardSessionStore {
 
   constructor(private readonly config: DashboardAuthConfig) {}
 
-  authenticate(loginToken: string): DashboardSession | null {
+  acceptsLoginToken(loginToken: string): boolean {
+    return safeEqual(loginToken, this.config.loginToken);
+  }
+
+  authenticate(loginToken: string, principal: DashboardPrincipal): DashboardSession | null {
     if (!safeEqual(loginToken, this.config.loginToken)) return null;
+    if (!isDashboardRole(principal.role) || !principal.actorId) return null;
     const now = Math.floor(Date.now() / 1_000);
     const session: DashboardSession = {
       sessionId: randomBytes(32).toString("base64url"),
       csrfToken: randomBytes(32).toString("base64url"),
       expiresAt: now + this.config.sessionTtlSeconds,
+      actorId: principal.actorId,
+      role: principal.role,
     };
     this.sessions.set(session.sessionId, session);
     return session;
@@ -233,18 +277,18 @@ export class DashboardSessionStore {
   }
 }
 
-let sharedSessionStore: DashboardSessionStore | undefined;
-let sharedSessionStoreKey = "";
+const registry = globalThis as typeof globalThis & {
+  astraDashboard?: { key: string; store: DashboardSessionStore };
+};
 
 export function getDashboardSessionStore(
   config: DashboardAuthConfig = requireDashboardAuthConfig(),
 ): DashboardSessionStore {
-  const key = `${config.sessionSecret}\u0000${config.loginToken}`;
-  if (!sharedSessionStore || sharedSessionStoreKey !== key) {
-    sharedSessionStore = new DashboardSessionStore(config);
-    sharedSessionStoreKey = key;
+  const key = JSON.stringify(config);
+  if (registry.astraDashboard?.key !== key) {
+    registry.astraDashboard = { key, store: new DashboardSessionStore(config) };
   }
-  return sharedSessionStore;
+  return registry.astraDashboard.store;
 }
 
 export function sameOrigin(request: Request, expectedOrigin?: string): boolean {

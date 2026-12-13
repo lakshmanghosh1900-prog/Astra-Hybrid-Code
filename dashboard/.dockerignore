@@ -15,3 +15,11 @@ coverage
 .env
 .env.*
 !.env.example
+
+**/.next
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/.rscinfo
+**/.previewinfo

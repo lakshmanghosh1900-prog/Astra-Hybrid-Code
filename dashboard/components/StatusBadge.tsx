@@ -7,5 +7,9 @@ export function StatusBadge({ state }: { state: TaskState }) {
     : lifecycle === "cancelled" ? "bg-slate-500/20 text-slate-300"
     : lifecycle === "pending" ? "bg-amber-500/20 text-amber-300"
     : "bg-sky-500/20 text-sky-300";
-  return <span title={state} className={`rounded-full px-2 py-1 text-xs font-medium ${color}`}>{lifecycle}</span>;
+  const label = lifecycle === "succeeded" ? "Completed"
+    : lifecycle === "pending" ? "Pending"
+    : lifecycle === "approved" ? "Approved"
+    : lifecycle.charAt(0).toUpperCase() + lifecycle.slice(1);
+  return <span title={state} className={`rounded-full px-2 py-1 text-xs font-medium ${color}`}>{label}</span>;
 }

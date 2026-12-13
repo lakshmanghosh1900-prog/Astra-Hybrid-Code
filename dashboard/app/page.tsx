@@ -1,5 +1,5 @@
-import { AuthGate } from "../components/AuthGate";
+import { Terminal } from "../components/Terminal";
 
 export default function Home() {
-  return <AuthGate />;
+  return <Terminal />;
 }

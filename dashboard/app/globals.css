@@ -3,5 +3,13 @@
 @tailwind utilities;
 
 :root { color-scheme: dark; }
-body { @apply bg-slate-950 text-slate-100; }
-button { @apply transition-colors; }
+body { @apply bg-zinc-950 text-zinc-300 font-mono; }
+button, input, textarea, pre, kbd { font-family: inherit; }
+button { @apply transition-colors disabled:opacity-50 enabled:hover:text-cyan-300; }
+:focus-visible { @apply outline outline-1 outline-cyan-400; }
+[role=alert] { @apply text-red-400; }
+main .bg-slate-900 { @apply rounded-sm border-zinc-800 bg-zinc-950; }
+main .bg-slate-950 { @apply bg-zinc-950; }
+main h1 { @apply text-xl text-zinc-100; }
+thead { @apply uppercase text-xs tracking-wider; }
+dialog::backdrop { background: rgb(0 0 0 / 70%); }

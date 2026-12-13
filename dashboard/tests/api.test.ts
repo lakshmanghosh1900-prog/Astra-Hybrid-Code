@@ -14,7 +14,7 @@ describe("dashboard same-origin API proxy", () => {
 
     await expect(listTasks()).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/proxy/tasks",
+      "/api/proxy/api/v1/tasks",
       expect.objectContaining({
         credentials: "same-origin",
       }),

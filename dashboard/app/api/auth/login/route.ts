@@ -2,6 +2,7 @@ import {
   dashboardCookieHeaders,
   getDashboardSessionStore,
   requireDashboardAuthConfig,
+  resolveDashboardPrincipal,
   sameOrigin,
 } from "../../../../lib/server/auth";
 
@@ -32,10 +33,14 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ detail: "same-origin request required" }, 403);
     }
     const store = getDashboardSessionStore(config);
-    const session = store.authenticate(loginToken);
+    if (!store.acceptsLoginToken(loginToken)) {
+      return jsonResponse({ detail: "invalid login credentials" }, 401);
+    }
+    const principal = await resolveDashboardPrincipal(config);
+    const session = store.authenticate(loginToken, principal);
     if (!session) return jsonResponse({ detail: "invalid login credentials" }, 401);
     return jsonResponse(
-      { authenticated: true, expiresAt: session.expiresAt },
+      { authenticated: true, expiresAt: session.expiresAt, ...principal },
       200,
       dashboardCookieHeaders(config, store, session),
     );

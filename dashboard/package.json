@@ -4,10 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "build": "node scripts/clean-build.mjs",
+    "start": "node scripts/start.mjs",
     "lint": "next lint",
-    "test": "vitest run"
+    "test": "vitest run && node --test scripts/build-guards.verification.mjs"
   },
   "dependencies": {
     "next": "15.5.28",
