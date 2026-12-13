@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import BaseModel, ConfigDict, Field
 
 from .agents import Plan
-from .audit_bridge import LedgerTransitionBridge, ledger_key_path, ledger_state_for_task_state
+from .audit_bridge import LedgerTransitionBridge, ledger_key_path
 from .audit_ledger import AuditLedger, LedgerError
 from .auth import AuthenticationError, require_authenticated
 from .config import Settings, load_settings
@@ -185,8 +185,6 @@ def build_stage13_control_plane(
     app_settings = settings or load_settings()
     store = StateStore(app_settings.database_url)
     audit = AuditLog(store)
-    if recover_on_start:
-        store.recover_after_restart(audit)
     policy = PolicyEngine(PolicyConfig(repo_root=app_settings.repo_root))
     service = TaskService(
         store,
@@ -194,7 +192,10 @@ def build_stage13_control_plane(
         audit,
         gateway=gateway if gateway is not None else build_free_cascade_gateway(app_settings),
     )
-    return Stage13ControlPlane(app_settings, service)
+    control = Stage13ControlPlane(app_settings, service)
+    if recover_on_start:
+        store.recover_after_restart(audit)
+    return control
 
 
 class Stage13ControlPlane:
@@ -276,9 +277,6 @@ class Stage13ControlPlane:
             )
         except ServiceError as exc:
             raise ControlPlaneError(str(exc)) from exc
-        target = ledger_state_for_task_state(task.state)
-        if target is not None:
-            self.bridge.record(str(task.id), target)
         if plan.plan is not None:
             self.service.audit.append(
                 actor.actor_id,

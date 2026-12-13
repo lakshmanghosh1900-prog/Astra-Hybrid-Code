@@ -12,7 +12,9 @@ from pathlib import Path
 from threading import Event
 
 from .agents import ArchitectAgent, EditorAgent, IndependentReviewerAgent, Plan
+from .audit_bridge import LedgerTransitionBridge
 from .config import Settings, load_settings
+from .control_plane import stage13_ledger_path
 from .free_cascade import CascadePlanBuilder, build_free_cascade_gateway
 from .memory_engine import AstraMemoryEngine
 from .persistence import AuditLog, StateStore
@@ -72,6 +74,11 @@ def configured_gates(raw: str | None) -> tuple[GateSpec, ...]:
     return gates
 
 
+def build_worker_store(settings: Settings) -> StateStore:
+    bridge = LedgerTransitionBridge(stage13_ledger_path(settings))
+    return StateStore(settings.database_url, transition_listener=bridge.record_task_change)
+
+
 def main() -> int:
     if os.environ.get("ASTRA_WORKER_ENABLED") != "1":
         raise RuntimeError("worker is disabled; explicitly set ASTRA_WORKER_ENABLED=1")
@@ -110,7 +117,7 @@ def main() -> int:
     with lock_path.open("a") as lock:
         # fcntl's Linux-only attributes are absent from Windows type stubs.
         getattr(fcntl, "flock")(lock, getattr(fcntl, "LOCK_EX") | getattr(fcntl, "LOCK_NB"))  # noqa: B009
-        store = StateStore(settings.database_url)
+        store = build_worker_store(settings)
         audit = AuditLog(store)
         worker_id = "compose-worker"
         memory = AstraMemoryEngine(

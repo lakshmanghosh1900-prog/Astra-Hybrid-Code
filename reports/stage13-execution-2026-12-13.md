@@ -1,9 +1,39 @@
 # Stage 13 Execution Report
 
-**Date:** 2026-12-13  
-**Branch:** `docs/stage07-phase2-proposed-design` @ `27416ac`  
-**Status:** **PASS (LOCAL + POSIX)**  
-**Test result:** **911 passed, 0 skipped, 3 warnings in 100.21s**
+- Date — 2026-12-13
+- Branch — `stage13-control-plane` at `b5da429` with working tree changes
+- Baseline — 916 passed, 0 failed, 0 skipped, 3 warnings in 115.82s
+- **PASS** for the four requested P0 checks on the working tree. The full run
+  passed 925 tests with 0 failed and 0 skipped. The Stage 13 module passed
+  all 22 cases independently. The Docker run used structured plans.
+
+An independent WSL Ubuntu `pytest -rs` baseline exited 0 with 916 passed,
+0 skipped and 3 warnings in 114.89s on `b5da429d1db30d541270db78cf8d49de880c0101`.
+
+| Baseline path | SHA-256 of working-tree bytes |
+| --- | --- |
+| `rea-input-manifest.json` | `8694dc619d80c4478f0c6ac9f998880ef590e431df99441aec4c37e867a07389` |
+| `src/astra_coder/control_plane.py` | `6609b1b8a1edcdea9e3209de5e42ac73b1a58b5c457bf589d27e2a41b223b0d8` |
+| `src/astra_coder/worker_main.py` | `4c1bf7f21d64b32c73efce1d1c9599b5949166095cd07b698caf90689de1c962` |
+| `src/astra_coder/persistence.py` | `737a2fe206bee6444f64866350f6cd8fce62f042819d029319a32688855237f0` |
+| `tests/test_stage13_cli_api.py` | `f0668d0e63b1b2b2f576e25b5adebb0e7c2f000f1c64cfc6437ba84728cf59af` |
+
+## P0 remediation
+
+1. **Manifest.** `rea-input-manifest.json:42` now binds `resolve_reference.py` to
+   `3c05f34dd54b6e51695172c03565139107c2f8ce2192c1db29ad445e1946ba70`.
+   `test_rea_input_manifest_digests_match_file_bytes` hashes all four inputs and
+   both references directly. `.gitattributes` preserves the six CRLF inputs.
+   All six files and the R2 SBOM matched under Git checkout filters with
+   `core.autocrlf` set to both `true` and `false`.
+2. **Recovery.** `control_plane.py:182` defaults `recover_on_start` to `False`.
+   All four Stage 13 CLI commands leave recovery to an explicit startup owner.
+   Opting in still recovers interrupted edits and records `restart_recovery`.
+3. **Worker ledger.** `worker_main.py:77` attaches `LedgerTransitionBridge` to
+   the worker store using the control plane's ledger path. The worker retains
+   its own restart recovery. The local Docker run also exposed an invalid
+   volume subpath on bind mounts. `worker.py` now validates containment for
+   both mount types and supplies the subpath only for named volumes.
 
 ## Scope
 
@@ -38,7 +68,7 @@ events:
     `Pending -> Approved -> Running -> Completed` / `Failed` states, filling
     intermediate states idempotently.
 - `src/astra_coder/api/` package
-  - `api/app.py` preserves the legacy app and adds lazy Stage 13 v1 wiring.
+  - `api/app.py` constructs the control plane before startup recovery.
   - `api/v1.py` adds the authenticated `/api/v1` routes.
   - `api/__init__.py` preserves `from astra_coder.api import app, create_app,
     create_service`.
@@ -46,7 +76,7 @@ events:
   - Deterministic signed REA fixture, trusted key/approver registries, token
     principals, and isolated Stage 13 settings.
 - `tests/test_stage13_cli_api.py`
-  - 10 end-to-end Stage 13 tests covering CLI help rendering, CLI/API flows,
+  - The original 13 Stage 13 tests cover CLI help rendering, CLI/API flows,
     RBAC/REA denials, SSE replay and disconnect evidence, Stage 11 cost capture
     aggregation, ledger tamper detection, and idempotent transition bridging.
 
@@ -56,8 +86,10 @@ events:
   - `load_or_create_ledger_key()`, `task_state()`, and signature-free
     `safe_records()`.
 - `src/astra_coder/persistence.py`
-  - Optional transition listener on `StateStore`, notified after committed
-    `save_task()` and `finalize_execution()` transitions.
+  - `StateStore` saves pending transitions in the task transaction. The
+    outermost commit triggers delivery. Successful delivery removes the
+    pending row. Attaching a listener retries outstanding rows in order.
+    The signed writer uses deterministic IDs to make retries idempotent.
 - `src/astra_coder/service.py`
   - Records the logical queued/Running transition for the external ledger.
 - `src/astra_coder/config.py`
@@ -84,7 +116,6 @@ events:
   ledger.
 - Cost responses never include signatures, private keys, tokens, or secrets.
 - Legacy `/tasks/*` routes and `astra_coder.api` imports remain compatible.
-- Stage 07-12 invariants remain green; the complete prior suite passes unchanged.
 
 ## Verification gate
 
@@ -96,30 +127,137 @@ Environment:
 - Venv `python` exposed on PATH for helper-command tests via
   `~/.local/bin/python`
 
-Commands and results:
+Final Ubuntu run with `.venv-linux` activated, a fresh SQLite database under
+`/tmp`, `MYPY_CACHE_DIR=/tmp/stage13-mypy` and `ASTRA_STAGE13_CACHED_RUNTIME=1`.
+Git used process-local `core.autocrlf=true` for this Windows checkout.
+The initial WSL collection encountered a read-only checkout database. The
+isolated database allowed the new pending-transition table to be created.
 
-| Command | Result |
+| Command | Exit | Observed output |
+| --- | --- | --- |
+| `pytest -rs` | 0 | 925 passed, 0 failed, 0 skipped, 3 warnings in 149.45s |
+| `ruff check .` | 0 | All checks passed |
+| `ruff format --check .` | 0 | 205 files already formatted during concurrent work, 129 on recheck |
+| `mypy` | 0 | Success, no issues found in 70 source files |
+| `git diff --check` | 0 | No whitespace errors. Git warned about line endings. |
+| `pytest -rs -s --tb=short tests/test_stage13_cli_api.py` | 0 | 22 passed, 0 skipped, 3 warnings in 30.54s |
+
+Typer emitted two Click deprecations and Starlette emitted one AnyIO
+deprecation. The earlier Windows schema check recorded three VALID results.
+The SHA-256 of the sorted `sha256sum` listing for all Python files under
+`src`, `tests` and `scripts` was identical before and after the full run
+and after the focused run, despite concurrent work in the checkout.
+
+`31e406ef9934a421f39c812ca5466ac966889ece75e98b0f07eef35ab2de9f9a`
+
+| Final path | SHA-256 |
 | --- | --- |
-| `pytest -rs` | **911 passed, 0 skipped, 3 warnings** |
-| `ruff check .` | **All checks passed** |
-| `ruff format --check .` | **127 files already formatted** |
-| `mypy --cache-dir /tmp/stage13-mypy` | **Success: no issues found in 70 source files** |
-| `git -c core.autocrlf=true diff --check` | **Exit 0; no whitespace errors** |
+| `src/astra_coder/api/app.py` | `d5bfd15f8508db1d80617bb44158f440fb8aa05a88960206ffde0bb174bc4b21` |
+| `src/astra_coder/persistence.py` | `0843e11423f43299a35a3f93cccc6ef23b28b3799fba1f0cfc6bc87125d3ac60` |
+| `src/astra_coder/control_plane.py` | `b63354e5fbdec8920738a4c912188088fa681817dfddb6a6a80ca29657ccf3dc` |
+| `src/astra_coder/transactions.py` | `9c2ae6c19e191ae64572aa8ca7b5c498285a0a43d15af7189087df137aaab4f7` |
+| `src/astra_coder/worker.py` | `72dc1e2bbdf3dc69b17182c6be2da3e044511fdaa1f2700dbbbac8927c365d6f` |
+| `src/astra_coder/worker_main.py` | `4c1bf7f21d64b32c73efce1d1c9599b5949166095cd07b698caf90689de1c962` |
+| `src/astra_coder/audit_bridge.py` | `5f266bb12c0d93515a87a1063422de9c2ee5025a21283c7b551d90bda8e62738` |
+| `tests/stage13_fixtures.py` | `c7e432d81ed6ee898f4e06bb5e677d0060f2ebfd4d58512f3a4c5744e5107d9e` |
+| `tests/stage13_compose.py` | `fbb32ef7b5c65316e0ee1f38fb755605dee97b1763e1c0efc1a6a50873e3fdc3` |
+| `tests/stage13_probe.py` | `adb14914438d69e383c9305dbbf97cb3c4c8290a404e06770618616bb0df931f` |
+| `tests/test_stage13_cli_api.py` | `2208cc4feda16f03a8638261c5bd65460e1dfdda93a780c742c5399a9a55de11` |
+| `docker-compose.yml` | `32718138a44640e91bc04b20c975071d8b042b5dff88981e9be198662c6e5cfe` |
 
-Stage 13 tests included in the full run:
+## Stage 13 baseline tests (13)
 
-- `test_cli_help_renders_root_and_nested_groups`
-- `test_cli_task_create_status_audit_and_cost`
-- `test_cli_rejects_unauthenticated_and_plan_extra_fields`
-- `test_api_v1_create_status_sse_audit_and_cost`
-- `test_api_v1_rbac_and_rea_denials`
-- `test_stream_replays_events_and_records_disconnect`
-- `test_cost_report_aggregates_signed_cost_events_without_signatures`
-- `test_cost_report_reads_stage11_capture_ledger`
-- `test_audit_verify_detects_ledger_tamper`
-- `test_transition_bridge_is_idempotent`
+- T01 `test_cli_help_renders_root_and_nested_groups`
+- T02 `test_cli_task_create_status_audit_and_cost`
+- T03 `test_cli_rejects_unauthenticated_and_plan_extra_fields`
+- T04 `test_api_v1_create_status_sse_audit_and_cost`
+- T05 `test_api_v1_rbac_and_rea_denials`
+- T06 `test_stream_replays_events_and_records_disconnect`
+- T07 `test_cost_report_aggregates_signed_cost_events_without_signatures`
+- T08 `test_cost_report_reads_stage11_capture_ledger`
+- T09 `test_audit_verify_detects_ledger_tamper`
+- T10 `test_transition_bridge_is_idempotent`
+- T11 `test_stage13_cli_preserves_existing_task_state`
+- T12 `test_stage13_startup_recovery_requires_opt_in`
+- T13 `test_worker_completion_writes_signed_ledger_event`
 
-## Final disposition
+## Nine additional cases in `tests/test_stage13_cli_api.py`
 
-**PASS (LOCAL + POSIX).** No skips. No partial result. No commits, pushes, pulls,
-fetches, rebases, or merges were performed.
+- T14 `test_stage13_durable_state_and_signed_ledger_agree_after_restart`
+  covers `[before-append]` and `[before-ack]`. Injected interruptions leave
+  the committed request queued. Two restarts preserve SQL history and produce
+  exactly one signed Running event without replaying the task.
+- T15 `test_stage13_rollback_leaves_no_signed_transition` verifies that an
+  aborted outer transaction leaves neither a task nor a signed event.
+- T16 `test_stage13_recovery_signs_failed_execution_once` covers `[standalone]`,
+  `[api]` and `[worker]`. Each recovery signs Failed once across two restarts.
+- T17 `test_stage13_api_and_worker_share_signed_ledger` verifies the API and
+  independent worker see one sequence of 2, 3 and 4 signed events.
+- T18 `test_stage13_real_worker_lifecycle_in_docker` ran the Compose contract.
+- T19 `test_stage13_full_rbac_matrix` exercised all 25 authenticated HTTP cases.
+
+Initial tests reproduced a signed event after rollback and missing Failed
+events on standalone and worker recovery. The final regression tests pass.
+The interruption tests simulate exceptions at the delivery boundary. They
+do not exercise physical disk loss or whole-database rollback.
+
+### Observed HTTP results
+
+| Role | Create | Status | Stream | Audit | Cost |
+| --- | --- | --- | --- | --- | --- |
+| admin | 201 | 200 | 200 | 200 | 200 |
+| developer | 403 | 200 | 200 | 403 | 403 |
+| operator | 201 | 200 | 200 | 200 | 200 |
+| reviewer | 403 | 200 | 200 | 200 | 200 |
+| viewer | 403 | 200 | 200 | 403 | 403 |
+
+All 18 allowed requests succeeded. Each of the seven denials matched the
+exact role and operation. Guards detected no calls to REA, task service,
+store sessions, ledger readers or cost readers during those requests.
+
+### Live Compose evidence from the focused run
+
+Ubuntu invoked Docker Desktop through `docker.exe`. The test used
+`docker-compose.yml`, isolated volumes, test trust registries, a disposable
+Git fixture and a temporary override. After a PyPI read timeout, the run
+used local `astra-stage13-check:api` and `astra-stage13-check:worker` images
+with the current Python sources copied into the build. The API image's
+dependency files matched the working tree. A clean network build remains
+dependent on package availability. The test skips if a Linux engine is
+unavailable. It ran in both reported suites.
+
+The HTTP probe submitted T2 tasks through `/api/v1/tasks`. Missing credentials
+returned 401. Viewer submission, execution before approval and self-approval
+returned 403. An independent reviewer approved each task. `compose-worker`
+executed the image-side arithmetic and sandbox contract.
+
+| Task | Contract exit | Durable result | Signed terminal | Cumulative SQL / signed |
+| --- | --- | --- | --- | --- |
+| `e981a149-5d5c-49a1-94fb-1c462925e164` | 0 | succeeded | Completed | 7 / 4 |
+| `8181d923-7d25-4c65-9487-cb8e3791e1c3` | 1 expected for subtraction | failed | Failed | 14 / 8 |
+
+Each SQL history contained `submit`, `approve`, `execute_requested`,
+`worker_claimed`, `worker_workspace` and `worker_completed` or `worker_failed`.
+Each signed sequence contained Pending, Approved, Running and its terminal
+event. Both chains verified. Structured plans made no model calls. Durable
+tasks, results, v1 status and the cost report agreed on zero tokens, zero
+records and zero cost. T07 and T08 cover nonzero signed fixtures. Live
+provider billing and multi-tenant isolation remain outside this run.
+
+## Earlier live CLI and Docker evidence
+
+Separate `astra` processes submitted two structured tasks to `worker_main` in
+a disposable Git repository with signed test authorization. WSL used Docker
+Desktop through a path adapter and local Node 24.22.2. Each isolated worktree
+ran `node --check` and arithmetic assertions in network-disabled containers.
+
+| Task | Independent verification | Terminal state | Signed state |
+| --- | --- | --- | --- |
+| `8f75c3ed-57a0-46fd-a9c0-c9e4fe6e213d` | `addition OK`, exit 0 | `succeeded` | `Completed` |
+| `378b8fad-3fe6-4d4c-98dd-3d93e254b574` | `AssertionError`, `-1 !== 5`, exit 1 | `failed` | `Failed` |
+
+`astra audit verify --json` returned `verified=true`, `ledger_events=8` and
+`audit_events=12`. Each task had exactly `Pending`, `Approved`, `Running` and
+one terminal event. `astra cost report --json` returned zero records, tokens and
+estimated cost. A separate active edit stayed in `editing` across all commands.
+The base checkout stayed clean and the worker shut down with exit 0.

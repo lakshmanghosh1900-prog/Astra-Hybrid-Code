@@ -1,0 +1,6 @@
+/authorization.json text eol=crlf
+/license-check.json text eol=crlf
+/src/astra_coder/license/__init__.py text eol=crlf
+/src/astra_coder/license/resolve_reference.py text eol=crlf
+/src/astra_coder/license/verify_digest.py text eol=crlf
+/src/astra_coder/license/decision.py text eol=crlf

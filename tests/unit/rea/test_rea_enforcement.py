@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from astra_coder.license import verify_sha256_digest
+from astra_coder.paths import contained_path
 from astra_coder.rea import (
     append_audit_event,
     build_execution_receipt,
@@ -26,6 +27,39 @@ from astra_coder.rea import (
 from astra_coder.rea.gate import _resolve_expiry
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_rea_input_manifest_digests_match_file_bytes() -> None:
+    manifest = json.loads((REPO_ROOT / "rea-input-manifest.json").read_bytes())
+    files = [(item["source_path_or_uri"], item["sha256"]) for item in manifest["inputs"]]
+    assert files
+    for name in ("authorization_reference", "license_reference"):
+        reference = manifest[name]
+        files.append((reference["artifact"], reference["sha256"]))
+    for relative, expected in files:
+        path = contained_path(REPO_ROOT, relative)
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == expected, relative
+
+
+@pytest.mark.parametrize("action", ["GIT_COMMIT", "GIT_DISCARD"])
+def test_stage08_signed_git_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    root = _build_gate_fixture(
+        tmp_path, auth_mutator=lambda a: a["authorization"].update(approved_actions=[action])
+    )
+    _write_trusted_approver(tmp_path, monkeypatch, binding_root=root, allowed_actions=[action])
+    result = _run_gate(
+        root, actor_id="executor", role="EXECUTOR", approver_id="ops-1", action=action
+    )
+    assert result.allowed, result.blocking_reasons
+    assert all(result.checks.values())
+    (root / "license-check.json").write_text("{}")
+    assert not _run_gate(
+        root, actor_id="executor", role="EXECUTOR", approver_id="ops-1", action=action
+    ).allowed
+
+
 FIXED_NOW = datetime(2026, 11, 20, 12, 0, 0, tzinfo=UTC)
 
 

@@ -31,7 +31,8 @@ from astra_coder.runtime import Task, TaskState
 from astra_coder.service import TaskService
 from astra_coder.worker import TaskWorker
 from r04_clients import principal
-from stage13_fixtures import build_stage13_fixture
+from stage13_compose import docker_client, run_compose
+from stage13_fixtures import TOKENS, build_stage13_fixture
 from test_orchestrator import orchestrator
 
 
@@ -161,6 +162,242 @@ def test_worker_completion_writes_signed_ledger_event(
     assert events == [
         [str(task.id), state] for state in ("Pending", "Approved", "Running", "Completed")
     ]
+
+
+def _headers(role: str) -> dict[str, str]:
+    identity = next(key for key, actor in TOKENS.items() if actor["role"] == role)
+    return {"Authorization": f"Bearer {identity}"}
+
+
+@pytest.mark.parametrize("written", [False, True], ids=["before-append", "before-ack"])
+def test_stage13_durable_state_and_signed_ledger_agree_after_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: bool
+) -> None:
+    settings, root, repo = build_stage13_fixture(tmp_path, monkeypatch)
+    control = _control(settings)
+    admin = principal(actor_id="admin", role="admin")
+    task = control.create_task(admin, TaskPlan(prompt="restart", repo_path=str(repo)), root)
+    original = control.bridge.record
+
+    def interrupt(task_id: str, target: str) -> None:
+        if target != "Running" or written:
+            original(task_id, target)
+        if target == "Running":
+            raise InterruptedError("simulated process interruption")
+
+    monkeypatch.setattr(control.bridge, "record", interrupt)
+    service = control.service
+    with pytest.raises(InterruptedError, match="simulated process interruption"):
+        service.request_execution(
+            admin, task.id, binding=service.binding(admin, task.id, "request_execution")
+        )
+    observer = StateStore(settings.database_url)
+    stored = observer.get_task(task.id)
+    queued = observer.get_execution_request(task.id)
+    assert stored is not None and stored.state is TaskState.CONTEXT_BUILT
+    assert queued is not None and queued.status == "queued"
+    assert control.bridge.verify() == (3 if written else 2)
+    history = AuditLog(observer).events(str(task.id))
+    assert history[-1].action == "execute_requested"
+    for _ in range(2):
+        restarted = build_stage13_control_plane(settings)
+        assert restarted.bridge.verify() == 3
+        assert [row["payload"] for row in restarted.bridge.records()] == [
+            [str(task.id), state] for state in ("Pending", "Approved", "Running")
+        ]
+        assert restarted.service.store.get_task(task.id) == stored
+        assert restarted.service.store.get_execution_request(task.id) == queued
+        assert restarted.service.audit.events(str(task.id)) == history
+        assert restarted.service.audit.verify_chain()
+
+
+def test_stage13_rollback_leaves_no_signed_transition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, _, repo = build_stage13_fixture(tmp_path, monkeypatch)
+    control = _control(settings)
+    store = control.service.store
+    task = Task(prompt="rollback", repo_path=str(repo))
+    with pytest.raises(RuntimeError, match="rollback"):
+        with store.sessions.begin():
+            store.save_task(task)
+            raise RuntimeError("rollback")
+    assert store.get_task(task.id) is None
+    assert control.bridge.verify() == 0
+    assert build_stage13_control_plane(settings).bridge.verify() == 0
+
+
+def _signed_task_states(bridge: LedgerTransitionBridge, task_id: str) -> list[str]:
+    assert bridge.verify() == len(bridge.records())
+    return [
+        record["payload"][1]
+        for record in bridge.records()
+        if record["event_type"] == "TASK" and record["payload"][0] == task_id
+    ]
+
+
+@pytest.mark.parametrize("owner", ["standalone", "api", "worker"])
+def test_stage13_recovery_signs_failed_execution_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str
+) -> None:
+    settings, rea_root, repo_root = build_stage13_fixture(tmp_path, monkeypatch)
+    control = build_stage13_control_plane(settings)
+    admin = principal(actor_id="admin", role="admin")
+    task = control.create_task(
+        admin, TaskPlan(prompt="restart", repo_path=str(repo_root)), rea_root
+    )
+    service = control.service
+    if owner == "worker":
+        service.request_execution(
+            admin, task.id, binding=service.binding(admin, task.id, "request_execution")
+        )
+        assert service.store.claim_next_execution("worker-1") is not None
+        task = service.get(admin, task.id)
+    task.state = TaskState.EDITING
+    service.store.save_task(task)
+    running = ["Pending", "Approved", "Running"]
+    assert _signed_task_states(control.bridge, str(task.id)) == running
+    service.store.engine.dispose()
+
+    for _ in range(2):
+        if owner == "api":
+            with TestClient(create_app(settings=settings), headers=_headers("admin")) as client:
+                status = client.get(f"/api/v1/tasks/{task.id}")
+                assert status.status_code == 200 and status.json()["state"] == "failed"
+                assert client.get("/api/v1/audit/verify").json()["ledger_events"] == 4
+        reopened = build_stage13_control_plane(settings, recover_on_start=owner != "api")
+        if owner == "worker":
+            worker_store = worker_main.build_worker_store(settings)
+            worker_store.recover_worker_after_restart(AuditLog(worker_store), "worker-1")
+            request = worker_store.get_execution_request(task.id)
+            assert request is not None and request.status == "failed"
+            worker_store.engine.dispose()
+        stored = reopened.get_task(admin, task.id, rea_root)
+        assert stored.state is TaskState.FAILED
+        assert _signed_task_states(reopened.bridge, str(task.id)) == [*running, "Failed"]
+        audit = reopened.service.audit
+        assert audit.verify_chain()
+        actions = [event.action for event in audit.events(str(task.id))]
+        recovery = "worker_restart_recovery" if owner == "worker" else "restart_recovery"
+        assert actions.count(recovery) == 1
+        reopened.service.store.engine.dispose()
+
+
+def test_stage13_api_and_worker_share_signed_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, _, repo_root = build_stage13_fixture(tmp_path, monkeypatch)
+    admin = {"Authorization": "Bearer admin-token"}
+    with TestClient(create_app(settings=settings), headers=admin) as client:
+        created = client.post(
+            "/api/v1/tasks", json={"prompt": "shared ledger", "repo_path": str(repo_root)}
+        )
+        assert created.status_code == 201, created.text
+        task_id = created.json()["id"]
+        assert client.get("/api/v1/audit/verify").json()["ledger_events"] == 2
+        binding = client.get(f"/tasks/{task_id}/binding/request_execution")
+        assert binding.status_code == 200, binding.text
+        queued = client.post(
+            f"/tasks/{task_id}/execute", headers={"X-Astra-Binding": binding.json()["binding"]}
+        )
+        assert queued.status_code == 202, queued.text
+        assert client.get("/api/v1/audit/verify").json()["ledger_events"] == 3
+
+        store = worker_main.build_worker_store(settings)
+        worker = TaskWorker(
+            lambda _: orchestrator(), lambda _: repo_root, store=store, audit=AuditLog(store)
+        )
+        result = worker.run_next(lambda _: "shared ledger")
+        assert result is not None and str(result.task.id) == task_id
+        assert client.get(f"/api/v1/tasks/{task_id}").json()["state"] == "succeeded"
+        audit = AuditLog(store)
+        assert "worker_completed" in [event.action for event in audit.events(task_id)]
+        assert client.get("/api/v1/audit/verify").json() == {
+            "verified": True,
+            "ledger_events": 4,
+            "audit_events": len(audit.events()),
+        }
+        assert _signed_task_states(LedgerTransitionBridge(settings.audit_ledger_path), task_id) == [
+            "Pending",
+            "Approved",
+            "Running",
+            "Completed",
+        ]
+
+
+@pytest.mark.skipif(docker_client() is None, reason="Linux Docker engine is unavailable")
+def test_stage13_real_worker_lifecycle_in_docker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = docker_client()
+    assert client is not None
+    run_compose(client, tmp_path, monkeypatch)
+
+
+def test_stage13_full_rbac_matrix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, rea_root, repo_root = build_stage13_fixture(tmp_path, monkeypatch)
+    control = _control(settings)
+    admin = principal(actor_id="admin", role="admin")
+    existing = control.create_task(
+        admin, TaskPlan(prompt="RBAC matrix", repo_path=str(repo_root)), rea_root
+    )
+    service = control.service
+    service.cancel(admin, existing.id, binding=service.binding(admin, existing.id, "cancel"))
+    roles = {"viewer", "developer", "reviewer", "operator", "admin"}
+    reviewers = {"reviewer", "operator", "admin"}
+    task_path = f"/api/v1/tasks/{existing.id}"
+    operations = {
+        "task:create": ("/api/v1/tasks", {"operator", "admin"}),
+        "task:status": (task_path, roles),
+        "task:stream": (f"{task_path}/events", roles),
+        "audit:verify": ("/api/v1/audit/verify", reviewers),
+        "cost:report": ("/api/v1/cost/report", reviewers),
+    }
+    body = {"prompt": "RBAC create", "repo_path": str(repo_root), "approver_id": "ops-1"}
+    allowed = denied = 0
+    with TestClient(create_app(settings=settings, control_plane=control)) as client:
+        for role in sorted(roles):
+            for operation, (path, permitted) in operations.items():
+                create = operation == "task:create"
+                with monkeypatch.context() as guard:
+                    if role not in permitted:
+                        forbidden = Mock(
+                            side_effect=AssertionError(f"early read {role}/{operation}")
+                        )
+                        for owner, method in (
+                            (control, "_rea_guard"),
+                            (control, "_read_cost_lines"),
+                            (service, "submit"),
+                            (service, "get"),
+                            (service, "events"),
+                            (service.store, "sessions"),
+                            (control.bridge, "verify"),
+                            (control.bridge, "records"),
+                        ):
+                            guard.setattr(owner, method, forbidden)
+                    response = client.request(
+                        "POST" if create else "GET",
+                        path,
+                        headers=_headers(role),
+                        json=body if create else None,
+                    )
+                    if role not in permitted:
+                        assert response.status_code == 403
+                        detail = f"role {role!r} is not permitted for {operation}"
+                        assert response.json() == {"detail": detail}
+                        forbidden.assert_not_called()
+                        denied += 1
+                    else:
+                        assert response.status_code == (201 if create else 200), (
+                            role,
+                            operation,
+                            response.text,
+                        )
+                        if operation == "task:stream":
+                            assert "event: task_failed" in response.text
+                        allowed += 1
+                    print(role, operation, response.status_code)
+    assert (allowed, denied) == (18, 7)
 
 
 def test_cli_rejects_unauthenticated_and_plan_extra_fields(

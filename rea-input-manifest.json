@@ -39,7 +39,7 @@
       "source_id": "lic-resolve-ref",
       "source_type": "repository_file",
       "source_path_or_uri": "src/astra_coder/license/resolve_reference.py",
-      "sha256": "7fa59756b39ba2e1267a7d1ae261e1bbfac8a0c5297ef01a2fc5e0245f41c974",
+      "sha256": "3c05f34dd54b6e51695172c03565139107c2f8ce2192c1db29ad445e1946ba70",
       "version_or_commit": "d4dc3164779d38055b8da06d824d3c4d9c607a22",
       "provenance": "local-repo:main@d4dc316",
       "license_reference": "docs/design/source-policy.md",

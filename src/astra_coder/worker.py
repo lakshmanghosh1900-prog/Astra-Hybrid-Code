@@ -9,6 +9,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .agents import ArchitectAgent, EditorAgent, IndependentReviewerAgent
+from .apply_journal import ApplyCoordinator
 from .docker_tools import DockerToolMesh
 from .git_safety import GitSafety
 from .memory_engine import AstraMemoryEngine, MemoryEngineError, MemoryStatus
@@ -68,11 +69,15 @@ class _DockerWorkspaceAdapter:
     def request(
         self, argv: Sequence[str], cwd: str | Path, timeout_seconds: float
     ) -> SandboxRequest:
+        from .paths import contained_path
+
         candidate = Path(cwd)
+        if ".." in candidate.parts:
+            raise ValueError("command workdir is outside the supplied workspace")
         if not candidate.is_absolute():
             candidate = self.workspace / candidate
-        candidate = candidate.resolve()
         try:
+            candidate = contained_path(self.workspace, candidate.relative_to(self.workspace))
             relative_workdir = candidate.relative_to(self.workspace)
         except ValueError as exc:
             raise ValueError("command workdir is outside the supplied workspace") from exc
@@ -289,11 +294,11 @@ class DockerOrchestratorFactory:
 
     def __call__(self, workspace: str | Path) -> TaskOrchestrator:
         sandbox = self.sandbox or DockerSandbox()
-        subpath = (
-            Path(workspace).resolve().relative_to(self.volume_root).as_posix()
-            if self.volume_root is not None
-            else None
-        )
+        subpath = None
+        if self.volume_root is not None:
+            relative = Path(workspace).resolve().relative_to(self.volume_root)
+            if self.workspace_volume is not None:
+                subpath = relative.as_posix()
         active: Task | None = None
 
         def boundary(task: Task) -> None:
@@ -403,6 +408,7 @@ class TaskWorker:
         self._store = store
         self._audit = audit
         self._worker_id = worker_id
+        self._fencing_token: int | None = None
         self._execution_guard = execution_guard
         self._memory = memory
         self._workspace_validator = workspace_validator or (
@@ -428,6 +434,13 @@ class TaskWorker:
                 {"workspace": str(workspace)},
             )
         orchestrator = self._orchestrator_factory(workspace)
+        if self._store is not None:
+            orchestrator.apply_coordinator = ApplyCoordinator(
+                self._store,
+                self._worker_id,
+                workspace=Path(workspace),
+                fencing_token=self._fencing_token,
+            )
         return orchestrator.run(task, context, workspace=workspace)
 
     def _remember_outcome(self, task: Task) -> None:
@@ -454,6 +467,7 @@ class TaskWorker:
         request = self._store.claim_next_execution(self._worker_id)
         if request is None:
             return None
+        self._fencing_token = request.fencing_token
         self._audit.append(self._worker_id, "worker_claimed", str(request.task_id), "running")
         task = self._store.get_task(request.task_id)
         if task is None:
@@ -480,7 +494,10 @@ class TaskWorker:
         if result.task.state not in TERMINAL_STATES:
             TaskStateMachine.fail(result.task, "worker returned without terminal evidence")
         result.task = self._store.finalize_execution(
-            result.task, self._worker_id, result.model_dump(mode="json")
+            result.task,
+            self._worker_id,
+            result.model_dump(mode="json"),
+            fencing_token=request.fencing_token,
         )
         status = "succeeded" if result.task.state is TaskState.SUCCEEDED else "failed"
         self._audit.append(
