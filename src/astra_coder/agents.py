@@ -122,6 +122,8 @@ class EditorAgent:
     role = AgentRole.EDITOR
 
     def apply(self, plan: Plan, tools: ToolMesh) -> EditorResult:
+        if sum(action.tool == "write_patch" for action in plan.steps) > 1:
+            return EditorResult(ok=False, error="multi-file edits require the durable coordinator")
         results: list[ToolResult] = []
         for action in plan.steps:
             try:

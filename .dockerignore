@@ -1,4 +1,13 @@
 .git
+.venv-linux
+.tools
+.tmp
+.mypy_cache-audit
+.stage13-*
+audit-upload
+gitleaks-artifact
+**/*.key
+**/*.pem
 .venv/
 .security-venv/
 /.security-venv-win/

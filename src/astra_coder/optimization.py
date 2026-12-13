@@ -12,6 +12,7 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from .intelligence import ContextBudgeter, ContextItem, ContextPackage, RepositoryIndexer
+from .paths import contained_path
 
 
 class ContextCache:
@@ -64,12 +65,13 @@ class ProjectMemory:
         self.max_bytes = max_bytes
 
     def load(self) -> str:
-        path = self.root / self.filename
+        path = contained_path(self.root, self.filename)
         if not path.exists():
             return ""
         if path.is_symlink() or not path.is_file():
             raise ValueError("project memory must be a regular file")
-        raw = path.read_bytes()
+        with path.open("rb") as stream:
+            raw = stream.read(self.max_bytes + 1)
         if len(raw) > self.max_bytes:
             raise ValueError("project memory exceeds configured limit")
         return raw.decode("utf-8", errors="replace")

@@ -71,7 +71,9 @@ npm run dev
 
 Read [docs/BLUEPRINT.md](docs/BLUEPRINT.md), [docs/MARKET_ANALYSIS.md](docs/MARKET_ANALYSIS.md), and [SECURITY.md](SECURITY.md). Agent-generated commands are never executed on the host by the secure path. Work is isolated per task and success requires independent evidence.
 
-The API authorizes and durably queues requests; the opt-in `worker` Compose
+Build the worker's verification image with `docker build --target runtime -t astracoder-sandbox:local .`
+before starting the worker profile. Rebuild it whenever the application or its dependencies change.
+The API authorizes and durably queues requests. The opt-in `worker` Compose
 profile runs `astra_coder.worker_main`. Tasks in this mode contain JSON `Plan`
 inputs, not free-text model prompts. Worker tools and verification run through
 DockerSandbox; the API has no Docker socket. Default verification still requires

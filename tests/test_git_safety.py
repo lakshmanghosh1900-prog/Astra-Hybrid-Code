@@ -4,7 +4,29 @@ from pathlib import Path
 
 import pytest
 
+from astra_coder.auth import StaticPrincipalResolver, authenticated
 from astra_coder.git_safety import GitSafety, GitSafetyError
+from astra_coder.policy import Actor
+from astra_coder.rea.gate import ReaGateResult
+
+
+@pytest.fixture(autouse=True)
+def authorized_git_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Existing isolation tests explicitly supply a trusted REA test boundary."""
+    original = GitSafety.__init__
+
+    def init(self: GitSafety, root: Path, **kwargs: object) -> None:
+        original(self, root, **kwargs)  # type: ignore[arg-type]
+        self.principal = authenticated(
+            StaticPrincipalResolver(Actor(actor_id="executor", role="EXECUTOR")), None
+        )
+        self._allow_legacy_mutation_for_tests = True
+
+    monkeypatch.setattr(GitSafety, "__init__", init)
+    monkeypatch.setattr(
+        "astra_coder.git_safety.enforce_rea_gate",
+        lambda **kwargs: ReaGateResult(True, "08", {"test": True}, [], "test"),
+    )
 
 
 def git(cwd: Path, *args: str) -> str:

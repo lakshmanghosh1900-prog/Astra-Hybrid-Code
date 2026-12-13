@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -60,6 +61,8 @@ class Settings:
     auth_tokens: str | None = field(default=None, repr=False)
     local_actor_id: str = DEFAULT_LOCAL_ACTOR_ID
     local_actor_role: str = DEFAULT_LOCAL_ROLE
+    audit_ledger_path: Path | None = None
+    cost_audit_path: Path | None = None
 
     def secret_values(self) -> tuple[str, ...]:
         """Return configured credential values for redaction, never for logging."""
@@ -93,7 +96,7 @@ def _number(values: Mapping[str, str], name: str, default: float, minimum: float
         value = float(raw)
     except ValueError as exc:
         raise ValueError(f"{name} must be a number") from exc
-    if value < minimum:
+    if not math.isfinite(value) or value < minimum or value > 3_600:
         raise ValueError(f"{name} must be at least {minimum}")
     return value
 
@@ -137,6 +140,8 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
     plan_mode = values.get("ASTRA_WORKER_PLAN_MODE", DEFAULT_WORKER_PLAN_MODE).strip().lower()
     if plan_mode not in WORKER_PLAN_MODES:
         raise ValueError("ASTRA_WORKER_PLAN_MODE must be llm or structured")
+    audit_ledger_raw = values.get("ASTRA_AUDIT_LEDGER_PATH")
+    cost_audit_raw = values.get("ASTRA_COST_AUDIT_PATH")
     return Settings(
         database_url=values.get("ASTRA_DATABASE_URL", DEFAULT_DATABASE_URL),
         repo_root=Path(repo_root).expanduser() if repo_root else None,
@@ -174,4 +179,6 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         auth_tokens=values.get("ASTRA_AUTH_TOKENS"),
         local_actor_id=values.get("ASTRA_LOCAL_ACTOR_ID", DEFAULT_LOCAL_ACTOR_ID),
         local_actor_role=values.get("ASTRA_LOCAL_ROLE", DEFAULT_LOCAL_ROLE),
+        audit_ledger_path=Path(audit_ledger_raw).expanduser() if audit_ledger_raw else None,
+        cost_audit_path=Path(cost_audit_raw).expanduser() if cost_audit_raw else None,
     )

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator
 
-REPO = Path(r"C:\Users\User\Desktop\ASTRA CODER")
+REPO = Path(__file__).resolve().parent.parent
 PAIRS = [
     ("authorization.json", "docs/schemas/authorization.schema.json"),
     ("license-check.json", "docs/schemas/license-check.schema.json"),

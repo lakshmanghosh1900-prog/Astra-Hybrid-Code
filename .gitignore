@@ -44,3 +44,15 @@ coverage.log
 # local CLI setup - never commit
 config.toml
 config-cli.toml
+
+# V2-A.1 Added - Ephemeral files
+.tmp/
+.tmp*
+*.bak
+*.pyc
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dashboard/.next/
+*.log

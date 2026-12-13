@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 import time
+import uuid
 from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .process_bounds import run_bounded
 
 
 class GateName(StrEnum):
@@ -99,21 +101,15 @@ class SubprocessVerificationRunner:
 
     def run(self, argv: Sequence[str], cwd: Path, timeout_seconds: float) -> ProcessResult:
         try:
-            completed = subprocess.run(  # noqa: S603
-                list(argv),
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                shell=False,
-                check=False,
-                timeout=timeout_seconds,
-            )
-        except subprocess.TimeoutExpired as exc:
+            completed = run_bounded(argv, timeout_seconds, cwd=cwd)
+        except (OSError, ValueError):
+            return ProcessResult(unavailable=True, stderr="verification command could not start")
+        if completed.timed_out or completed.truncated:
             return ProcessResult(
-                stdout=str(exc.stdout or ""), stderr=str(exc.stderr or ""), timed_out=True
+                exit_code=completed.returncode,
+                timed_out=completed.timed_out,
+                stderr="verification timed out" if completed.timed_out else "output limit exceeded",
             )
-        except OSError as exc:
-            return ProcessResult(unavailable=True, stderr=str(exc))
         return ProcessResult(
             exit_code=completed.returncode, stdout=completed.stdout, stderr=completed.stderr
         )
@@ -178,12 +174,25 @@ class VerificationEngine:
                 )
             )
         overall = self._hash([result.model_dump(mode="json") for result in results])
-        return VerificationSummary(
+        summary = VerificationSummary(
             workspace=str(root),
             gates=tuple(results),
             evidence_hash=overall,
             required_gates=tuple(spec.name for spec in self.gates),
         )
+        from .rea.receipt import append_audit_event
+
+        append_audit_event(
+            root / ".astra-verification-audit.json",
+            event_id=uuid.uuid4().hex,
+            event_type="VERIFICATION_SUCCESS" if summary.passed else "VERIFICATION_FAILED",
+            actor_type="SYSTEM_VERIFIER",
+            actor_identity="verification-engine",
+            authorization_id=None,
+            decision="APPROVED" if summary.passed else "REJECTED",
+            evidence_reference=summary.model_dump_json(),
+        )
+        return summary
 
     def require_success(self, summary: VerificationSummary) -> None:
         if set(summary.required_gates) != {spec.name for spec in self.gates}:

@@ -78,7 +78,7 @@ services:
       ASTRA_REPO_ROOT: /repositories
       ASTRA_WORKER_ENABLED: "1"
       ASTRA_WORKER_PLAN_MODE: ${ASTRA_WORKER_PLAN_MODE:-llm}
-      ASTRA_SANDBOX_IMAGE: astracoder-api:local
+      ASTRA_SANDBOX_IMAGE: ${ASTRA_SANDBOX_IMAGE:-astracoder-sandbox:local}
       ASTRA_WORKSPACE_VOLUME: ${ASTRA_WORKSPACE_VOLUME:-astracoder-workspaces}
       ASTRA_WORKER_GATES_JSON: ${ASTRA_WORKER_GATES_JSON:-}
     volumes:
@@ -100,6 +100,7 @@ services:
       context: ./dashboard
       dockerfile: Dockerfile
     environment:
+      ASTRA_NEXT_TMPFS: "1"
       ASTRA_API_URL: ${ASTRA_API_URL:-http://api:8000}
       ASTRA_DASHBOARD_ORIGIN: ${ASTRA_DASHBOARD_ORIGIN:-http://127.0.0.1:${ASTRA_DASHBOARD_PORT:-3000}}
       ASTRA_DASHBOARD_API_TOKEN: ${ASTRA_DASHBOARD_API_TOKEN:-}
@@ -113,9 +114,8 @@ services:
       - "127.0.0.1:${ASTRA_DASHBOARD_PORT:-3000}:3000"
     read_only: true
     tmpfs:
-      - /var/cache/nginx:rw,noexec,nosuid,size=16m,uid=101,gid=101
-      - /var/run:rw,noexec,nosuid,size=4m,uid=101,gid=101
-      - /tmp:rw,noexec,nosuid,size=4m,uid=101,gid=101
+      - /app/.next:rw,nosuid,nodev,size=512m,uid=1000,gid=1000
+      - /tmp:rw,noexec,nosuid,size=64m
     security_opt:
       - no-new-privileges:true
     cap_drop:

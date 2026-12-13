@@ -7,6 +7,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..paths import configured_file
+
 
 @contextmanager
 def exclusive_file_lock(
@@ -15,7 +17,7 @@ def exclusive_file_lock(
     timeout: float = 5.0,
     poll_interval: float = 0.05,
 ) -> Iterator[None]:
-    lock_path = Path(path)
+    lock_path = configured_file(path)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + timeout
 

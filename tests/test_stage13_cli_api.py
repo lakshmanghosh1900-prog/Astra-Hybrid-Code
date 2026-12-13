@@ -325,12 +325,12 @@ def test_stage13_api_and_worker_share_signed_ledger(
         ]
 
 
-@pytest.mark.skipif(docker_client() is None, reason="Linux Docker engine is unavailable")
 def test_stage13_real_worker_lifecycle_in_docker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = docker_client()
-    assert client is not None
+    if client is None:
+        pytest.skip("Linux Docker engine is unavailable")
     run_compose(client, tmp_path, monkeypatch)
 
 

@@ -320,6 +320,14 @@ def test_runner_cleans_up_only_its_unique_container(
 ) -> None:
     calls: list[tuple[list[str], dict[str, Any]]] = []
 
+    def bounded(argv: list[str], timeout: float, **kwargs: Any) -> Any:
+        from astra_coder.process_bounds import BoundedProcessResult
+
+        calls.append((argv, {"input": kwargs.get("stdin")}))
+        return BoundedProcessResult(124 if timed_out else 0, "container output", "", timed_out)
+
+    monkeypatch.setattr("astra_coder.sandbox.run_bounded", bounded)
+
     def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls.append((argv, kwargs))
         if argv[1] == "run" and timed_out:
@@ -347,6 +355,13 @@ def test_runner_cleans_up_only_its_unique_container(
 
 
 def test_cleanup_failure_preserves_timeout_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    from astra_coder.process_bounds import BoundedProcessResult
+
+    monkeypatch.setattr(
+        "astra_coder.sandbox.run_bounded",
+        lambda *args, **kwargs: BoundedProcessResult(124, "", "", True),
+    )
+
     def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         if argv[1] == "run":
             raise subprocess.TimeoutExpired(argv, kwargs["timeout"])

@@ -8,8 +8,11 @@ single-process deployments without placing credentials in source control.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import secrets
 from collections.abc import Mapping
 from typing import Protocol
 
@@ -23,6 +26,24 @@ class AuthenticationError(PermissionError):
 
 class PrincipalResolver(Protocol):
     def resolve(self, authorization: str | None) -> Actor: ...
+
+
+_AUTHORITY = secrets.token_bytes(32)
+
+
+def authenticated(resolver: PrincipalResolver, authorization: str | None) -> Actor:
+    """Attest only identities returned by a trusted, server-configured resolver."""
+    principal = resolver.resolve(authorization).model_copy(deep=True)
+    principal._authentication = hmac.digest(
+        _AUTHORITY, principal.model_dump_json().encode(), hashlib.sha256
+    )
+    return principal
+
+
+def require_authenticated(principal: Actor) -> None:
+    expected = hmac.digest(_AUTHORITY, principal.model_dump_json().encode(), hashlib.sha256)
+    if not hmac.compare_digest(expected, principal._authentication):
+        raise AuthenticationError("service authentication required")
 
 
 class StaticPrincipalResolver:

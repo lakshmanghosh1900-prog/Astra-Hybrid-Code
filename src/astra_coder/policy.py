@@ -9,9 +9,10 @@ from datetime import date, datetime
 from pathlib import Path
 from threading import RLock
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from .runtime import RiskTier
+from .usage import MAX_COST, MAX_TOKENS, usage_error
 
 
 class Role(str):
@@ -40,11 +41,14 @@ class Actor(BaseModel):
 
     actor_id: str = Field(min_length=1, max_length=256)
     role: str = Field(min_length=1, max_length=32)
+    _authentication: bytes = PrivateAttr(default=b"")
 
 
 class Usage(BaseModel):
-    tokens: int = Field(default=0, ge=0)
-    cost: float = Field(default=0.0, ge=0.0)
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
+
+    tokens: int = Field(default=0, ge=0, le=MAX_TOKENS, strict=True)
+    cost: float = Field(default=0.0, ge=0.0, le=MAX_COST, strict=True)
 
 
 class RemoteApproval(BaseModel):
@@ -69,11 +73,13 @@ class RemoteApproval(BaseModel):
 
 
 class PolicyConfig(BaseModel):
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
+
     repo_root: Path | None = None
-    per_task_tokens: int = Field(default=100_000, gt=0)
-    daily_tokens: int = Field(default=1_000_000, gt=0)
-    per_task_cost: float = Field(default=100.0, gt=0.0)
-    daily_cost: float = Field(default=1_000.0, gt=0.0)
+    per_task_tokens: int = Field(default=100_000, gt=0, le=MAX_TOKENS // 2, strict=True)
+    daily_tokens: int = Field(default=1_000_000, gt=0, le=MAX_TOKENS // 2, strict=True)
+    per_task_cost: float = Field(default=100.0, gt=0.0, le=MAX_COST / 2)
+    daily_cost: float = Field(default=1_000.0, gt=0.0, le=MAX_COST / 2)
     approval_min_risk: RiskTier = RiskTier.T2
 
 
@@ -158,6 +164,8 @@ class PolicyEngine:
         *,
         today: Callable[[], date] = date.today,
     ) -> None:
+        if config is not None and not isinstance(config, PolicyConfig):
+            raise PolicyDenied("invalid policy configuration")
         self.config = config or PolicyConfig()
         self._lock = RLock()
         self._task_usage: defaultdict[str, Usage] = defaultdict(Usage)
@@ -234,7 +242,12 @@ class PolicyEngine:
         """Return a matching, unexpired approval or ``None`` (fail closed)."""
         with self._lock:
             approval = self._remote_approvals.get(_remote_key(task_id, provider))
-        if approval is None or approval.expires_at <= now or approval.paid != paid:
+        if (
+            approval is None
+            or approval.created_at > now
+            or approval.expires_at <= now
+            or approval.paid != paid
+        ):
             return None
         if spec_hash is not None and approval.spec_hash is not None:
             if approval.spec_hash != spec_hash:
@@ -257,8 +270,10 @@ class PolicyEngine:
         spec_hash: str | None = None,
         scope_hash: str | None = None,
     ) -> PolicyDecision:
-        if estimated_tokens < 0 or estimated_cost < 0:
-            return PolicyDecision(allowed=False, reason="negative budget estimate", risk=risk)
+        invalid = usage_error(estimated_tokens, estimated_cost)
+        if invalid:
+            reason = "negative budget estimate" if "negative" in invalid else invalid
+            return PolicyDecision(allowed=False, reason=reason, risk=risk)
         if action not in _PERMISSIONS.get(actor.role, frozenset()):
             return PolicyDecision(
                 allowed=False, reason="role is not permitted for action", risk=risk
@@ -294,43 +309,52 @@ class PolicyEngine:
             )
 
     def record_usage(self, task_id: str, tokens: int, cost: float) -> Usage:
-        if tokens < 0 or cost < 0:
-            raise PolicyDenied("usage cannot be negative")
+        invalid = usage_error(tokens, cost)
+        if invalid:
+            raise PolicyDenied(invalid)
         with self._lock:
             error = self._budget_error(task_id, tokens, cost)
             if error:
                 raise PolicyDenied(error)
-            current = self._task_usage[task_id]
-            current.tokens += tokens
-            current.cost += cost
-            daily = self._daily_usage[_DayKey(self._today())]
-            daily.tokens += tokens
-            daily.cost += cost
+            current, _ = self._accumulate(task_id, tokens, cost)
             return current.model_copy(deep=True)
 
     def can_afford(self, task_id: str, tokens: int, cost: float) -> str | None:
         """Read-only pre-flight check; returns the first exceeded limit reason."""
-        if tokens < 0 or cost < 0:
-            return "negative budget estimate"
+        invalid = usage_error(tokens, cost)
+        if invalid:
+            return "negative budget estimate" if "negative" in invalid else invalid
         with self._lock:
             return self._budget_error(task_id, tokens, cost)
 
     def charge_usage(self, task_id: str, tokens: int, cost: float) -> Usage:
         """Always record actual usage, then raise if a cumulative limit is exceeded."""
-        if tokens < 0 or cost < 0:
-            raise PolicyDenied("usage cannot be negative")
+        invalid = usage_error(tokens, cost)
+        if invalid:
+            raise PolicyDenied(invalid)
         with self._lock:
-            current = self._task_usage[task_id]
-            current.tokens += tokens
-            current.cost += cost
-            daily = self._daily_usage[_DayKey(self._today())]
-            daily.tokens += tokens
-            daily.cost += cost
+            current, daily = self._accumulate(task_id, tokens, cost)
             recorded = current.model_copy(deep=True)
             error = self._recorded_budget_error(current, daily)
             if error:
                 raise PolicyDenied(error)
             return recorded
+
+    def _accumulate(self, task_id: str, tokens: int, cost: float) -> tuple[Usage, Usage]:
+        day = _DayKey(self._today())
+        current = self._task_usage[task_id]
+        daily = self._daily_usage[day]
+        current = Usage(
+            tokens=min(MAX_TOKENS, current.tokens + tokens),
+            cost=min(MAX_COST, current.cost + cost),
+        )
+        daily = Usage(
+            tokens=min(MAX_TOKENS, daily.tokens + tokens),
+            cost=min(MAX_COST, daily.cost + cost),
+        )
+        self._task_usage[task_id] = current
+        self._daily_usage[day] = daily
+        return current, daily
 
     def usage(self, task_id: str) -> Usage:
         with self._lock:

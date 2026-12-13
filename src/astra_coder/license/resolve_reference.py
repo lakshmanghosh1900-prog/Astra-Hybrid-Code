@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from ..paths import contained_path
+
 ResolutionStatus = Literal["RESOLVED", "UNRESOLVED", "FAILED"]
 
 
@@ -50,10 +52,9 @@ def resolve_license_reference(
 
     base = Path(repo_root) if repo_root is not None else Path.cwd()
     base = base.resolve()
-    candidate = (base / ref).resolve()
     try:
-        candidate.relative_to(base.resolve())
-    except ValueError:
+        candidate = contained_path(base, ref)
+    except (ValueError, OSError):
         return ReferenceResolutionResult(
             license_reference=ref,
             status="FAILED",

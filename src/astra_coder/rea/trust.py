@@ -16,7 +16,6 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from .clock import MAX_CLOCK_SKEW_SECONDS
@@ -66,10 +65,12 @@ def _load_registry_detailed(env_name: str, section: str) -> tuple[dict[str, Any]
     raw_path = os.environ.get(env_name)
     if not raw_path or not raw_path.strip():
         return {}, f"{env_name} is not configured (file-based registry is required)"
-    path = Path(raw_path)
     try:
+        from ..paths import configured_file
+
+        path = configured_file(raw_path)
         document = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         return {}, f"{env_name} registry could not be loaded ({type(exc).__name__}): {raw_path}"
     if not isinstance(document, dict):
         return {}, f"{env_name} registry root must be a JSON object: {raw_path}"

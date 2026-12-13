@@ -15,8 +15,9 @@ from .agents import (
     ReviewResult,
     VerificationEvidence,
 )
+from .apply_journal import ApplyCoordinator
 from .runtime import TERMINAL_STATES, Task, TaskState, TaskStateMachine
-from .tools import ToolMesh
+from .tools import ToolMesh, ToolResult, WritePatchInput
 from .verification import VerificationEngine, VerificationSummary
 
 
@@ -60,6 +61,7 @@ class TaskOrchestrator:
         self._tool_mesh_factory = tool_mesh_factory or ToolMesh
         self._workspace_guard = workspace_guard
         self._boundary_guard = boundary_guard
+        self.apply_coordinator: ApplyCoordinator | None = None
 
     def run(
         self, task: Task, context: str, workspace: str | Path | None = None
@@ -89,6 +91,11 @@ class TaskOrchestrator:
         try:
             if self._boundary_guard is not None:
                 self._boundary_guard(task)
+            generation = (
+                self.apply_coordinator.store.generation(task.id)
+                if self.apply_coordinator is not None
+                else None
+            )
             plan = self.architect.plan(task, context)
             TaskStateMachine.transition(task, TaskState.PLANNED)
             if plan.requires_approval:
@@ -97,7 +104,22 @@ class TaskOrchestrator:
             while True:
                 if self._boundary_guard is not None:
                     self._boundary_guard(task)
-                edit = self.editor.apply(plan, self._tool_mesh_factory(root))
+                if self.apply_coordinator is not None:
+                    if any(step.tool != "write_patch" for step in plan.steps):
+                        raise OrchestrationBlocked("journaled edits require a write-only plan")
+                    assert generation is not None
+                    self.apply_coordinator.apply(
+                        task,
+                        root,
+                        [WritePatchInput.model_validate(step.payload) for step in plan.steps],
+                        expected_generation=generation,
+                    )
+                    from .agents import EditorResult
+
+                    edit = EditorResult(ok=True, results=(ToolResult(ok=True),))
+                    generation = self.apply_coordinator.store.generation(task.id)
+                else:
+                    edit = self.editor.apply(plan, self._tool_mesh_factory(root))
                 if not edit.ok:
                     return OrchestrationResult(
                         task=TaskStateMachine.fail(task, edit.error or "edit failed"), plan=plan

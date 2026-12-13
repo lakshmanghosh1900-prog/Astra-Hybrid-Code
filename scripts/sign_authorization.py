@@ -1,4 +1,4 @@
-﻿"""Sign a stage authorization for the REA gate.
+"""Sign a stage authorization for the REA gate.
 
 The Ed25519 signature is computed over the canonical JSON encoding of every
 top-level field except ``signature`` and is written to an explicit output file.
@@ -73,9 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Sign a stage authorization with Ed25519 for the REA gate."
     )
     parser.add_argument("--input", required=True, help="Input authorization JSON file")
-    parser.add_argument(
-        "--output", required=True, help="Output file for the signed authorization"
-    )
+    parser.add_argument("--output", required=True, help="Output file for the signed authorization")
     parser.add_argument(
         "--private-key",
         default=os.environ.get(_KEY_ENV),
@@ -88,9 +86,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if not args.private_key or not args.private_key.strip():
-            raise SigningError(
-                "a private key is required (--private-key or " f"{_KEY_ENV})"
-            )
+            raise SigningError(f"a private key is required (--private-key or {_KEY_ENV})")
         if not args.key_id.strip():
             raise SigningError("key_id must be a non-empty string")
 

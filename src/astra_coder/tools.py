@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import subprocess
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,7 +12,9 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .execution_boundary import native_execution_boundary
 from .intelligence import RepositoryIndexer, SearchMatch
+from .process_bounds import run_bounded
 
 
 class ToolError(RuntimeError):
@@ -92,19 +93,15 @@ class SubprocessExecutor:
 
     def execute(self, argv: Sequence[str], cwd: Path, timeout_seconds: float) -> ToolResult:
         try:
-            completed = subprocess.run(  # noqa: S603
-                list(argv),
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                shell=False,
-                timeout=timeout_seconds,
-                check=False,
+            completed = run_bounded(argv, timeout_seconds, cwd=cwd)
+        except (OSError, ValueError):
+            return ToolResult(ok=False, error="command could not start")
+        if completed.timed_out or completed.truncated:
+            return ToolResult(
+                ok=False,
+                error="command timed out" if completed.timed_out else "output limit exceeded",
+                exit_code=completed.returncode,
             )
-        except subprocess.TimeoutExpired:
-            return ToolResult(ok=False, error="command timed out", exit_code=124)
-        except OSError as exc:
-            return ToolResult(ok=False, error=f"command could not start: {exc}")
         output = (completed.stdout + completed.stderr)[:100_000]
         return ToolResult(
             ok=completed.returncode == 0, output=output, exit_code=completed.returncode
@@ -119,6 +116,8 @@ class PathGuard:
 
     def resolve(self, raw_path: str, *, allow_missing: bool = False) -> Path:
         candidate = Path(raw_path)
+        if ".." in candidate.parts:
+            raise ToolError("parent traversal is not accepted")
         if candidate.is_absolute():
             raise ToolError("absolute paths are not accepted")
         if "\x00" in raw_path:
@@ -139,7 +138,7 @@ class PathGuard:
         relative = joined.relative_to(self.root)
         for part in relative.parts:
             current = current / part
-            if current.is_symlink():
+            if current.is_symlink() or current.is_junction():
                 raise ToolError("symlink paths are not accepted")
 
 
@@ -159,6 +158,8 @@ class ToolMesh:
             return ToolResult(ok=False, error=f"file could not be read: {exc}")
 
     def write_patch(self, request: WritePatchInput) -> ToolResult:
+        if any(part.casefold() == ".git" for part in Path(request.path).parts):
+            return ToolResult(ok=False, error="Git metadata writes are prohibited")
         with self._write_lock:
             path = self.guard.resolve(request.path, allow_missing=True)
             if request.expected_sha256 is not None:
@@ -182,8 +183,27 @@ class ToolMesh:
             return ToolResult(ok=True, output=str(path.relative_to(self.guard.root)))
 
     def run_command(self, request: RunCommandInput) -> ToolResult:
+        if request.argv[0] == "git" and (
+            len(request.argv) < 2
+            or request.argv[1] not in {"diff", "status", "log", "show", "rev-parse"}
+            or any(
+                arg.startswith(("--output", "--ext-diff", "--textconv")) for arg in request.argv[2:]
+            )
+        ):
+            return ToolResult(ok=False, error="Git mutations require the dedicated REA gate")
         cwd = self.guard.resolve(request.cwd)
-        return self.executor.execute(request.argv, cwd, request.timeout_seconds)
+        argv = request.argv
+        if argv[0] == "git":
+            argv = [
+                "git",
+                "-c",
+                f"core.hooksPath={os.devnull}",
+                "-c",
+                "core.fsmonitor=false",
+                *argv[1:],
+            ]
+        with native_execution_boundary(argv):
+            return self.executor.execute(argv, cwd, request.timeout_seconds)
 
     def run_tests(self, request: RunCommandInput) -> ToolResult:
         return self.run_command(request)

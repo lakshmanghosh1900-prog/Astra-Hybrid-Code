@@ -36,6 +36,8 @@ from .validation import parse_aware_utc, strict_sha256
 
 _REA_SCOPE = "STAGE_05B_REA"
 _ACTION_SCOPE: dict[str, str] = {
+    "GIT_COMMIT": "STAGE_08_GIT_COMMIT",
+    "GIT_DISCARD": "STAGE_08_GIT_DISCARD",
     "RUN_REA_EXECUTION": _REA_SCOPE,
     "APPROVE_STAGE_05B": _REA_SCOPE,
     "REVOKE_AUTHORIZATION": _REA_SCOPE,
@@ -221,12 +223,14 @@ def _validate_authorization_state(auth_data: dict[str, Any]) -> str | None:
 
 
 def _resolve_contained_file(root: Path, raw: Any, label: str) -> tuple[Path | None, str | None]:
+    from ..paths import contained_path
+
     if not isinstance(raw, str) or not raw.strip():
         return None, f"{label} path must be a non-empty string"
     try:
-        resolved = (root / raw).resolve()
+        resolved = contained_path(root, raw)
     except (OSError, ValueError):
-        return None, f"{label} path could not be resolved: {raw}"
+        return None, f"{label} path escapes repository root or is invalid"
     if not resolved.is_relative_to(root):
         return None, f"{label} path escapes repository root: {raw}"
     if not resolved.exists():
@@ -318,6 +322,13 @@ def enforce_rea_gate(
         ("R2 license-check.json", lic_path),
         ("R3 rea-input-manifest.json", man_path),
     ]:
+        from ..paths import contained_path
+
+        try:
+            contained_path(root, path.name)
+        except (ValueError, OSError):
+            reasons.append(f"Required gate artifact escapes repository root: {label}")
+            continue
         if not path.exists() or not path.is_file():
             reasons.append(f"Missing required gate artifact: {label}")
     if reasons:

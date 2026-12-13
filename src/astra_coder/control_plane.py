@@ -27,7 +27,7 @@ from .free_cascade import build_free_cascade_gateway
 from .persistence import AuditLog, StateStore
 from .policy import Actor, PolicyConfig, PolicyEngine
 from .rea.gate import ReaGateResult, enforce_rea_gate
-from .runtime import TERMINAL_STATES, RiskTier, Task
+from .runtime import TERMINAL_STATES, RiskTier, Task, TaskState
 from .service import ServiceError, SubmitRequest, TaskService
 
 if TYPE_CHECKING:
@@ -95,6 +95,8 @@ class TaskPlan(BaseModel):
 
 
 class TaskView(BaseModel):
+    model: str | None = None
+    max_tokens: int
     id: UUID
     prompt: str
     repo_path: str
@@ -106,8 +108,10 @@ class TaskView(BaseModel):
     failure_reason: str | None
 
     @classmethod
-    def from_task(cls, task: Task) -> TaskView:
+    def from_task(cls, task: Task, model: str | None = None) -> TaskView:
         return cls(
+            model=model,
+            max_tokens=task.limits.max_tokens,
             id=task.id,
             prompt=task.prompt,
             repo_path=task.repo_path,
@@ -291,7 +295,11 @@ class Stage13ControlPlane:
                 "plan_generated",
                 str(task.id),
                 "accepted",
-                {"steps": len(plan.plan.steps), "goal": plan.plan.goal},
+                {
+                    "steps": len(plan.plan.steps),
+                    "goal": plan.plan.goal,
+                    "tools": [step.tool for step in plan.plan.steps],
+                },
             )
         return task
 
@@ -314,9 +322,30 @@ class Stage13ControlPlane:
             tasks = self.service.list(actor)
         except ServiceError as exc:
             raise ControlPlaneError(str(exc)) from exc
-        for task in tasks:
-            self._rea_guard(actor, TASK_STATUS, self._rea_root_for(task, rea_root))
+        roots = {self._rea_root_for(task, rea_root) for task in tasks}
+        for root in roots or {Path(rea_root or self.settings.repo_root or Path.cwd())}:
+            self._rea_guard(actor, TASK_STATUS, root)
         return tasks
+
+    def dashboard_action(
+        self, actor: Actor, task_id: UUID, operation: str, reason: str, approver_id: str | None
+    ) -> Task:
+        self.authorize(actor, TASK_CREATE)
+        task = self.get_task(actor, task_id)
+        try:
+            binding = self.service.binding(actor, task_id, operation)
+            self._rea_guard(actor, TASK_CREATE, self._default_rea_root(task.repo_path), approver_id)
+            if operation == "cancel":
+                return self.service.cancel(actor, task_id, binding=binding)
+            if task.state != TaskState.AWAITING_APPROVAL:
+                raise ControlPlaneError("task is not awaiting approval")
+            if operation == "approve":
+                return self.service.approve(actor, task_id, binding=binding, rea_operator=True)
+            if operation == "deny" and reason.strip():
+                return self.service.deny(actor, task_id, reason.strip(), binding=binding)
+            raise ControlPlaneError("invalid decision or missing reason")
+        except ServiceError as exc:
+            raise ControlPlaneError(str(exc)) from exc
 
     def _rea_root_for(self, task: Task, rea_root: str | Path | None) -> Path:
         if rea_root is not None:
@@ -671,7 +700,7 @@ def _cost_payload(payload: object) -> tuple[str, int, int, Decimal] | None:
         cost = Decimal(str(candidate["estimated_cost"]))
     except (KeyError, TypeError, ValueError, InvalidOperation):
         return None
-    if not model or prompt < 0 or completion < 0 or cost < 0:
+    if not model or prompt < 0 or completion < 0 or not cost.is_finite() or cost < 0:
         return None
     return model, prompt, completion, cost
 

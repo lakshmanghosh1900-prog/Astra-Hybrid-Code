@@ -12,6 +12,8 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .process_bounds import run_bounded
+
 
 class SandboxLimits(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -83,33 +85,28 @@ class SubprocessDockerRunner:
         container_name = f"astra-sandbox-{uuid.uuid4().hex}"
         command = [argv[0], "run", f"--name={container_name}", *argv[2:]]
         try:
-            completed = subprocess.run(  # noqa: S603
-                command,
-                input=stdin,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                shell=False,
-                timeout=timeout_seconds,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            return SandboxResult(ok=False, error="sandbox timed out", exit_code=124, timed_out=True)
-        except OSError as exc:
-            return SandboxResult(ok=False, error=f"docker could not start: {exc}")
+            completed = run_bounded(command, timeout_seconds, stdin=stdin, max_bytes=200_000)
+        except (OSError, ValueError):
+            return SandboxResult(ok=False, error="docker could not start")
         finally:
             # Killing the docker CLI on timeout does not stop its container. Always
             # remove this invocation's unique container, even after a failed launch.
             with suppress(OSError, subprocess.TimeoutExpired):
                 subprocess.run(  # noqa: S603
                     [argv[0], "rm", "--force", container_name],
-                    capture_output=True,
-                    text=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
                     timeout=10,
                     check=False,
                 )
-        output = (completed.stdout + completed.stderr)[:200_000]
+        if completed.timed_out or completed.truncated:
+            return SandboxResult(
+                ok=False,
+                error="sandbox timed out" if completed.timed_out else "output limit exceeded",
+                exit_code=completed.returncode,
+                timed_out=completed.timed_out,
+            )
+        output = completed.stdout + completed.stderr
         return SandboxResult(
             ok=completed.returncode == 0, output=output, exit_code=completed.returncode
         )

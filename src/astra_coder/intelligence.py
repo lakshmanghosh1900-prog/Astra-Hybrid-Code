@@ -180,7 +180,13 @@ class RepositoryIndexer:
         return tuple(matches)
 
     def _iter_files(self) -> Iterator[Path]:
+        from .paths import contained_path
+
         for path in sorted(self.root.rglob("*")):
+            try:
+                contained_path(self.root, path.relative_to(self.root))
+            except (OSError, ValueError):
+                continue
             if not path.is_file() or path.is_symlink():
                 continue
             if any(part in self._IGNORED for part in path.relative_to(self.root).parts):

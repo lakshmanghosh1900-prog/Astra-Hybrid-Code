@@ -126,8 +126,24 @@ class BenchmarkHarness:
         )
 
 
-def write_report(report: BenchmarkReport, json_path: str | Path, markdown_path: str | Path) -> None:
-    Path(json_path).write_text(report.model_dump_json(indent=2), encoding="utf-8")
+def write_report(
+    report: BenchmarkReport,
+    json_path: str | Path,
+    markdown_path: str | Path,
+    *,
+    output_root: Path | None = None,
+) -> None:
+    from .paths import contained_path
+
+    json_target, markdown_target = Path(json_path), Path(markdown_path)
+    root = (output_root or json_target.absolute().parent).resolve(strict=True)
+    targets = []
+    for target in (json_target, markdown_target):
+        if ".." in target.parts:
+            raise ValueError("report path traversal is not accepted")
+        candidate = target if target.is_absolute() else target.absolute()
+        targets.append(contained_path(root, candidate.relative_to(root)))
+    targets[0].write_text(report.model_dump_json(indent=2), encoding="utf-8")
     lines = [
         f"# Benchmark Report — {report.mode}",
         "",
@@ -147,7 +163,7 @@ def write_report(report: BenchmarkReport, json_path: str | Path, markdown_path: 
         f"| {category} | {values['total']} | {values['successes']} | {values['failures']} |"
         for category, values in report.by_category.items()
     )
-    Path(markdown_path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    targets[1].write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def main() -> None:

@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import math
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
-from typing import Protocol
+from functools import partial
+from typing import Any, Protocol
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from .call_bounds import BoundedCall, CallBusyError, finite_timeout
 from .runtime import RiskTier
+from .usage import MAX_COST, MAX_TOKENS, usage_error
 
 
 class ModelTier(IntEnum):
@@ -31,15 +36,15 @@ class ProviderKind(StrEnum):
 
 
 class ModelSpec(BaseModel):
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
     provider: str = Field(min_length=1)
     model: str = Field(min_length=1)
     tier: ModelTier
     local: bool
     context_tokens: int = Field(default=32_000, gt=0)
-    input_cost_per_1k: float = Field(default=0.0, ge=0.0)
-    output_cost_per_1k: float = Field(default=0.0, ge=0.0)
+    input_cost_per_1k: float = Field(default=0.0, ge=0.0, le=MAX_COST)
+    output_cost_per_1k: float = Field(default=0.0, ge=0.0, le=MAX_COST)
     free_tier: bool = False
     paid_authorized: bool = False
     cascade_priority: int = 100
@@ -58,12 +63,14 @@ class ModelRequest(BaseModel):
 
 
 class ModelResponse(BaseModel):
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False, revalidate_instances="always")
+
     content: str
     provider: str
     model: str
-    input_tokens: int = Field(default=0, ge=0)
-    output_tokens: int = Field(default=0, ge=0)
-    cost: float = Field(default=0.0, ge=0.0)
+    input_tokens: int = Field(default=0, ge=0, le=MAX_TOKENS, strict=True)
+    output_tokens: int = Field(default=0, ge=0, le=MAX_TOKENS, strict=True)
+    cost: float = Field(default=0.0, ge=0.0, le=MAX_COST, strict=True)
     usage_estimated: bool = False
 
 
@@ -88,6 +95,38 @@ class GatewayUnavailable(RuntimeError):
 
 class NetworkAuthorizationRequired(GatewayUnavailable):
     """Raised when the production gateway is called without a network decision."""
+
+
+def _post_json(
+    client: httpx.Client,
+    url: str,
+    payload: dict[str, object],
+    timeout: float,
+    headers: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    with client.stream(
+        "POST", url, json=payload, headers=headers, timeout=timeout, follow_redirects=False
+    ) as response:
+        status = response.status_code
+        if status in (401, 403):
+            raise ProviderAuthError()
+        if 300 <= status < 500:
+            raise ProviderError("provider rejected request", retryable=False)
+        if status >= 500:
+            raise ProviderError("provider server error")
+        response.raise_for_status()
+        body = bytearray()
+        for chunk in response.iter_bytes():
+            if time.monotonic() >= deadline:
+                raise ProviderError("provider stream deadline exceeded", retryable=False)
+            if len(chunk) > 2_000_000 - len(body):
+                raise ProviderError("provider response limit exceeded", retryable=False)
+            body.extend(chunk)
+        data = json.loads(body)
+        if not isinstance(data, dict):
+            raise ValueError("provider response must be an object")
+        return data
 
 
 class Provider(Protocol):
@@ -187,33 +226,50 @@ class CostMeter:
         self.cost = 0.0
 
     def record(self, response: ModelResponse) -> None:
+        ModelResponse.model_validate(response)
+        error = usage_error(
+            self.input_tokens + self.output_tokens + response.input_tokens + response.output_tokens,
+            self.cost + response.cost,
+        )
+        if error:
+            raise ProviderError("provider usage exceeds accounting bounds", retryable=False)
         self.input_tokens += response.input_tokens
         self.output_tokens += response.output_tokens
         self.cost += response.cost
 
 
 class OllamaProvider:
-    def __init__(self, base_url: str, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self, base_url: str, client: httpx.Client | None = None, *, timeout: float = 30.0
+    ) -> None:
         self._base_url = base_url.rstrip("/")
-        self._client = client or httpx.Client(timeout=30.0)
+        self._timeout = finite_timeout(timeout)
+        self._call = BoundedCall()
+        self._client = client or httpx.Client(timeout=timeout, trust_env=False)
 
     def complete(self, spec: ModelSpec, request: ModelRequest) -> ModelResponse:
         try:
-            response = self._client.post(
+            return self._call.run(lambda: self._complete(spec, request), self._timeout)
+        except (TimeoutError, CallBusyError):
+            raise ProviderError("provider deadline or capacity exceeded", retryable=False) from None
+
+    def _complete(self, spec: ModelSpec, request: ModelRequest) -> ModelResponse:
+        try:
+            data = _post_json(
+                self._client,
                 f"{self._base_url}/api/generate",
-                json={"model": spec.model, "prompt": request.prompt, "stream": False},
+                {"model": spec.model, "prompt": request.prompt, "stream": False},
+                self._timeout,
             )
-            response.raise_for_status()
-            data = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise ProviderError("Ollama request failed") from exc
-        return ModelResponse(
-            content=str(data.get("response", "")),
-            provider=spec.provider,
-            model=spec.model,
-            input_tokens=int(data.get("prompt_eval_count", 0) or 0),
-            output_tokens=int(data.get("eval_count", 0) or 0),
-        )
+            return ModelResponse(
+                content=str(data.get("response", "")),
+                provider=spec.provider,
+                model=spec.model,
+                input_tokens=data.get("prompt_eval_count", 0),
+                output_tokens=data.get("eval_count", 0),
+            )
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            raise ProviderError("Ollama request or usage invalid", retryable=False) from None
 
 
 class OpenAICompatibleProvider:
@@ -229,6 +285,8 @@ class OpenAICompatibleProvider:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
+        self._timeout = finite_timeout(timeout)
+        self._call = BoundedCall()
         self._client = client or httpx.Client(
             timeout=timeout,
             trust_env=trust_env,
@@ -238,48 +296,45 @@ class OpenAICompatibleProvider:
 
     def complete(self, spec: ModelSpec, request: ModelRequest) -> ModelResponse:
         try:
-            response = self._client.post(
+            return self._call.run(lambda: self._complete(spec, request), self._timeout)
+        except (TimeoutError, CallBusyError):
+            raise ProviderError("provider deadline or capacity exceeded", retryable=False) from None
+
+    def _complete(self, spec: ModelSpec, request: ModelRequest) -> ModelResponse:
+        try:
+            data = _post_json(
+                self._client,
                 f"{self._base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self._api_key}"},
-                json={
+                {
                     "model": spec.model,
                     "messages": [{"role": "user", "content": request.prompt}],
                     "max_tokens": request.max_output_tokens,
                 },
+                self._timeout,
+                {"Authorization": f"Bearer {self._api_key}"},
             )
-        except httpx.HTTPError as exc:
-            raise ProviderError("OpenAI-compatible request failed") from exc
-        status = response.status_code
-        if status in (401, 403):
-            raise ProviderAuthError()
-        if 300 <= status < 400:
-            raise ProviderError("provider redirect refused", retryable=False)
-        if status == 429:
-            raise ProviderError("provider rate limited", retryable=False)
-        if 500 <= status:
-            raise ProviderError("provider server error", retryable=True)
-        if 400 <= status < 500:
-            raise ProviderError("provider rejected request", retryable=False)
+        except httpx.HTTPError:
+            raise ProviderError("OpenAI-compatible request failed") from None
+        except (ValueError, TypeError):
+            raise ProviderError("provider response invalid", retryable=False) from None
         try:
-            response.raise_for_status()
-            data = response.json()
             choice = data["choices"][0]["message"]["content"]
             usage = data.get("usage", {})
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
-            raise ProviderError("OpenAI-compatible request failed") from exc
-        input_tokens = int(usage.get("prompt_tokens", 0) or 0)
-        output_tokens = int(usage.get("completion_tokens", 0) or 0)
-        cost = (input_tokens / 1_000 * spec.input_cost_per_1k) + (
-            output_tokens / 1_000 * spec.output_cost_per_1k
-        )
-        return ModelResponse(
-            content=str(choice),
-            provider=spec.provider,
-            model=spec.model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cost=cost,
-        )
+            parsed = ModelResponse(
+                content=str(choice),
+                provider=spec.provider,
+                model=spec.model,
+                input_tokens=usage.get("prompt_tokens", 0),
+                output_tokens=usage.get("completion_tokens", 0),
+            )
+            cost = (parsed.input_tokens / 1_000 * spec.input_cost_per_1k) + (
+                parsed.output_tokens / 1_000 * spec.output_cost_per_1k
+            )
+            return ModelResponse(**{**parsed.model_dump(), "cost": cost})
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, AttributeError):
+            raise ProviderError(
+                "OpenAI-compatible response or usage invalid", retryable=False
+            ) from None
 
 
 class ModelGateway:
@@ -296,11 +351,14 @@ class ModelGateway:
         sleeper: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         require_network_authorization: bool = False,
+        request_timeout_seconds: float = 60.0,
     ) -> None:
-        if max_retries < 0:
-            raise ValueError("max_retries cannot be negative")
-        if retry_backoff_seconds < 0:
-            raise ValueError("retry_backoff_seconds cannot be negative")
+        if type(max_retries) is not int or not 0 <= max_retries <= 10:
+            raise ValueError("max_retries must be between zero and ten")
+        if not math.isfinite(retry_backoff_seconds) or not 0 <= retry_backoff_seconds <= 60:
+            raise ValueError("retry backoff must be finite and between zero and sixty seconds")
+        self.request_timeout_seconds = finite_timeout(request_timeout_seconds)
+        self._calls: dict[str, BoundedCall] = {}
         self.registry = registry
         self.providers = providers
         self.classifier = classifier or TaskClassifier()
@@ -342,9 +400,15 @@ class ModelGateway:
             raise NetworkAuthorizationRequired(
                 "network authorization is required before a provider call"
             )
-        deadline = (
-            None if remaining_seconds is None else self._clock() + max(0.0, remaining_seconds)
+        if remaining_seconds is not None and (
+            not math.isfinite(remaining_seconds) or remaining_seconds <= 0
+        ):
+            raise GatewayUnavailable("task deadline exceeded")
+        duration = min(
+            remaining_seconds or self.request_timeout_seconds, self.request_timeout_seconds
         )
+        deadline = self._clock() + duration
+        wall_deadline = time.monotonic() + duration
         candidates, skips = self._candidates(request, effective_tier)
         if allowed_keys is not None:
             denied = [
@@ -380,13 +444,25 @@ class ModelGateway:
                     deadline_hit = True
                     break
                 try:
-                    response = provider.complete(spec, request)
+                    timeout = min(deadline - self._clock(), wall_deadline - time.monotonic())
+                    if timeout <= 0:
+                        raise ProviderError("task deadline exceeded", retryable=False)
+                    call = self._calls.setdefault(spec.provider, BoundedCall())
+                    response = call.run(partial(provider.complete, spec, request), timeout)
+                    response = ModelResponse.model_validate(response)
+                    if self._deadline_passed(deadline) or time.monotonic() >= wall_deadline:
+                        raise ProviderError("task deadline exceeded", retryable=False)
                     self.meter.record(response)
                     breaker.record_success()
                     return response
                 except ProviderError as exc:
                     breaker.record_failure()
-                    failures.append(f"{key} attempt {attempt + 1}: {exc}")
+                    failure = (
+                        "authentication failed"
+                        if isinstance(exc, ProviderAuthError)
+                        else "request failed"
+                    )
+                    failures.append(f"{key} attempt {attempt + 1}: {failure}")
                     if not exc.retryable:
                         break
                     if attempt < self.max_retries:
@@ -400,6 +476,18 @@ class ModelGateway:
                             delay = min(delay, remaining)
                         if delay > 0:
                             self._sleep(delay)
+                except (TimeoutError, CallBusyError):
+                    breaker.record_failure()
+                    failures.append("provider deadline or capacity exceeded")
+                    break
+                except (ValidationError, ValueError, TypeError, OverflowError):
+                    breaker.record_failure()
+                    failures.append("provider response or usage invalid")
+                    break
+                except Exception:
+                    breaker.record_failure()
+                    failures.append("provider request failed")
+                    break
             if deadline_hit:
                 break
         detail = "; ".join(failures) or "no eligible model"

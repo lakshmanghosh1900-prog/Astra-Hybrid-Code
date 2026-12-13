@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -12,7 +13,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from ..paths import configured_file
+from ..redaction import SecretRedactor
 from .filelock import exclusive_file_lock
+from .validation import parse_aware_utc
 
 _EVENT_SHA_RE = re.compile(r"[0-9a-f]{64}")
 _EVENT_REQUIRED_KEYS = (
@@ -63,14 +67,36 @@ def build_execution_receipt(
     handle_id: str = "vbh-stage05b-001",
 ) -> dict[str, Any]:
     """Build a dictionary conforming to docs/schemas/execution-receipt.schema.json."""
+    if (
+        receipt_kind not in {"EXECUTION", "AUDIT_ONLY"}
+        or resolution_status not in {"RESOLVED", "UNRESOLVED", "FAILED"}
+        or digest_status not in {"VERIFIED", "MISMATCH", "UNVERIFIED"}
+        or decision not in {"ALLOW", "DENY", "ESCALATE"}
+    ):
+        raise ValueError("invalid receipt schema field")
     if receipt_kind == "EXECUTION" and (not signed or revoked):
         raise ValueError("EXECUTION receipt requires signed=True and revoked=False")
     if not (-2.0 <= ntp_drift_seconds <= 2.0):
         raise ValueError("ntp_drift_seconds must be within [-2, 2]")
-    if monotonic_sequence < 1:
+    if type(monotonic_sequence) is not int or monotonic_sequence < 1:
         raise ValueError("monotonic_sequence must be >= 1")
+    if digest_status == "VERIFIED" and (
+        not isinstance(actual_sha256, str)
+        or not _EVENT_SHA_RE.fullmatch(actual_sha256)
+        or actual_sha256 != expected_sha256
+    ):
+        raise ValueError("verified receipt requires matching SHA-256 digests")
+    redactor = SecretRedactor()
+    if any(
+        redactor.contains_secret(value)
+        for value in (receipt_id, license_reference, resolved_target, authority, anchor_ref, key_id)
+        if isinstance(value, str)
+    ):
+        raise ValueError("receipt contains credential-bearing fields")
 
     ts = recorded_at_utc or datetime.now(UTC).isoformat()
+    if parse_aware_utc(ts) is None or parse_aware_utc(expires_at_utc) is None:
+        raise ValueError("receipt timestamps must be timezone-aware")
     return {
         "receipt_id": receipt_id,
         "receipt_kind": receipt_kind,
@@ -120,7 +146,62 @@ def _canonical_event_hash(event: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical).hexdigest()
 
 
+def execution_receipt_digest(receipt: Mapping[str, Any]) -> str:
+    canonical = json.dumps(receipt, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def verify_execution_receipt(
+    receipt: Mapping[str, Any], expected_digest: str, *, previous_sequence: int = 0
+) -> bool:
+    if type(previous_sequence) is not int or previous_sequence < 0:
+        return False
+    if not _EVENT_SHA_RE.fullmatch(expected_digest):
+        return False
+    sequence = receipt.get("monotonic_sequence")
+    if type(sequence) is not int or sequence != previous_sequence + 1:
+        return False
+    try:
+        obligations = receipt["obligations"]
+        resolution = obligations["reference_resolution"]
+        digest = obligations["sha256_digest_verification"]
+        decision = obligations["license_decision"]
+        signature = receipt["signature"]
+        handle = receipt["verified_byte_handle"]
+        rebuilt = build_execution_receipt(
+            receipt_id=receipt["receipt_id"],
+            receipt_kind=receipt["receipt_kind"],
+            license_reference=receipt["license_reference"],
+            resolution_status=resolution["status"],
+            resolved_target=resolution["resolved_target"],
+            digest_status=digest["status"],
+            actual_sha256=digest["actual_sha256"],
+            expected_sha256=digest["expected_sha256"],
+            decision=decision["decision"],
+            authority=decision["authority"],
+            anchor_ref=receipt["anchor_record"]["anchor_ref"],
+            signed=signature["signed"],
+            key_id=signature["key_id"],
+            revoked=signature["revoked"],
+            ntp_drift_seconds=receipt["ntp_drift_seconds"],
+            monotonic_sequence=sequence,
+            recorded_at_utc=receipt["recorded_at_utc"],
+            expires_at_utc=handle["expires_at_utc"],
+            handle_id=handle["handle_id"],
+        )
+        if rebuilt != receipt:
+            return False
+        encoded = json.dumps(receipt, sort_keys=True, allow_nan=False)
+        if SecretRedactor().contains_secret(encoded):
+            return False
+        return hmac.compare_digest(execution_receipt_digest(receipt), expected_digest)
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
 def verify_event_chain(events: Any, *, schema_version: str = "1.1.0") -> list[dict[str, Any]]:
+    if schema_version not in {"1.0.0", "1.1.0"}:
+        raise ValueError("unsupported audit schema version")
     if not isinstance(events, list):
         raise ValueError("audit log events must be a list")
     legacy = schema_version == "1.0.0"
@@ -139,11 +220,21 @@ def verify_event_chain(events: Any, *, schema_version: str = "1.1.0") -> list[di
             raise ValueError(
                 f"audit log event at index {index} is missing required fields: {missing}"
             )
+        if set(event) != set(required_keys):
+            raise ValueError("audit event contains unknown fields")
+        if parse_aware_utc(event["timestamp_utc"]) is None:
+            raise ValueError("audit event timestamp must be timezone-aware")
+        if any(
+            SecretRedactor().contains_secret(value)
+            for value in event.values()
+            if isinstance(value, str)
+        ):
+            raise ValueError("audit event contains credential-bearing fields")
         event_id = event["event_id"]
         if not isinstance(event_id, str) or not event_id:
             raise ValueError(f"audit log event at index {index} has invalid event_id")
         if event_id in seen_ids:
-            raise ValueError(f"audit log contains duplicate event_id: {event_id}")
+            raise ValueError("audit log contains duplicate event_id")
         seen_ids.add(event_id)
 
         if not legacy:
@@ -160,7 +251,7 @@ def verify_event_chain(events: Any, *, schema_version: str = "1.1.0") -> list[di
             if not isinstance(idempotency_key, str) or not idempotency_key:
                 raise ValueError(f"audit log event at index {index} has invalid idempotency_key")
             if idempotency_key in seen_idempotency_keys:
-                raise ValueError(f"audit log contains duplicate idempotency_key: {idempotency_key}")
+                raise ValueError("audit log contains duplicate idempotency_key")
             seen_idempotency_keys.add(idempotency_key)
 
             operation_id = event["operation_id"]
@@ -245,7 +336,16 @@ def append_audit_event(
     operation_id: str | None = None,
     lock_timeout: float = 5.0,
 ) -> dict[str, Any]:
-    target = Path(log_path)
+    redactor = SecretRedactor()
+    event_id, event_type = (redactor.redact(value) for value in (event_id, event_type))
+    actor_identity = redactor.redact(actor_identity) if actor_identity is not None else None
+    authorization_id = redactor.redact(authorization_id) if authorization_id is not None else None
+    evidence_reference = (
+        redactor.redact(evidence_reference) if evidence_reference is not None else None
+    )
+    idempotency_key = redactor.redact(idempotency_key) if idempotency_key is not None else None
+    operation_id = redactor.redact(operation_id) if operation_id is not None else None
+    target = configured_file(log_path)
     target.parent.mkdir(parents=True, exist_ok=True)
 
     if sequence is not None and (
@@ -316,6 +416,9 @@ def append_audit_event(
                         "idempotency_key reused with a different operation: "
                         f"{effective_idempotency_key}"
                     )
+                from ..audit_routing import capture
+
+                capture(target, dict(existing))
                 return dict(existing)
 
         expected_sequence = len(verified_events) + 1
@@ -345,5 +448,8 @@ def append_audit_event(
             "verified": True,
         }
 
+        from ..audit_routing import capture
+
+        capture(target, full_event)
         _atomic_write_json(target, doc)
         return full_event

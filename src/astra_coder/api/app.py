@@ -14,10 +14,8 @@ from pydantic import BaseModel, Field
 from .. import __version__
 from ..auth import AuthenticationError, PrincipalResolver, authenticated, load_principal_resolver
 from ..config import Settings, load_settings
-from ..control_plane import Stage13ControlPlane
-from ..free_cascade import build_free_cascade_gateway
-from ..persistence import AuditLog, StateStore
-from ..policy import Actor, PolicyConfig, PolicyEngine
+from ..control_plane import Stage13ControlPlane, build_stage13_control_plane
+from ..policy import Actor
 from ..runtime import Task
 from ..service import ServiceError, SubmitRequest, TaskService
 from .v1 import add_v1_routes
@@ -32,15 +30,7 @@ class KillSwitchControl(BaseModel):
 
 
 def create_service(settings: Settings | None = None) -> TaskService:
-    settings = settings or load_settings()
-    store = StateStore(settings.database_url)
-    audit = AuditLog(store)
-    # Only standalone interrupted tasks belong to API startup recovery.
-    # Dedicated workers recover their own running requests explicitly.
-    store.recover_after_restart(audit)
-    policy = PolicyEngine(PolicyConfig(repo_root=settings.repo_root))
-    gateway = build_free_cascade_gateway(settings)
-    return TaskService(store, policy, audit, gateway=gateway)
+    return build_stage13_control_plane(settings, recover_on_start=True).service
 
 
 def create_app(
@@ -50,7 +40,12 @@ def create_app(
     control_plane: Stage13ControlPlane | None = None,
 ) -> FastAPI:
     app_settings = settings or load_settings()
-    task_service = service or create_service(app_settings)
+    if service is None and control_plane is None:
+        control_plane = build_stage13_control_plane(app_settings, recover_on_start=True)
+    if service is None:
+        assert control_plane is not None
+        service = control_plane.service
+    task_service = service
     resolver = principal_resolver or load_principal_resolver(app_settings)
     api = FastAPI(title="Astra Coder", version=__version__)
     api.add_middleware(

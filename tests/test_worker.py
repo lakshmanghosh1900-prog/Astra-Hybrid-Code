@@ -17,7 +17,7 @@ from astra_coder.agents import (
 from astra_coder.memory_engine import AstraMemoryEngine, MemoryStatus
 from astra_coder.orchestrator import OrchestrationBlocked, OrchestrationResult
 from astra_coder.persistence import AuditLog, StateStore, TaskScope
-from astra_coder.policy import Actor, PolicyConfig, PolicyEngine
+from astra_coder.policy import PolicyConfig, PolicyEngine
 from astra_coder.runtime import RiskTier, Task, TaskLimits, TaskState
 from astra_coder.sandbox import DockerSandbox, SandboxResult
 from astra_coder.service import SubmitRequest, TaskService
@@ -32,6 +32,7 @@ from astra_coder.worker import (
     TaskOrchestratorFactory,
     TaskWorker,
 )
+from r04_clients import BoundTestService, principal
 
 
 class RecordingDockerRunner:
@@ -143,7 +144,10 @@ def test_gitleaks_gate_mounts_read_only_git_metadata(tmp_path: Path) -> None:
     assert any("dst=/git-metadata" in part and ",readonly" in part for part in runner.argv)
 
 
-def test_docker_orchestrator_factory_injects_sandboxed_commands(tmp_path: Path) -> None:
+@pytest.mark.parametrize("workspace_volume", [None, "astra_repos"])
+def test_docker_orchestrator_factory_injects_sandboxed_commands(
+    tmp_path: Path, workspace_volume: str | None
+) -> None:
     architect = ArchitectAgent(
         lambda _task, _context: Plan(
             goal="run fixture",
@@ -158,6 +162,8 @@ def test_docker_orchestrator_factory_injects_sandboxed_commands(tmp_path: Path) 
         "astra:test",
         sandbox=sandbox,
         gates=(GateSpec(name=GateName.TESTS, argv=("fixture",)),),
+        workspace_volume=workspace_volume,
+        volume_root=tmp_path.parent,
     )
     task = Task(prompt="run", repo_path=str(tmp_path), state=TaskState.CONTEXT_BUILT)
 
@@ -167,6 +173,14 @@ def test_docker_orchestrator_factory_injects_sandboxed_commands(tmp_path: Path) 
     assert len(runner.calls) == 2
     assert runner.calls[0][-4:] == ("python", "-I", "-m", "astra_coder.sandbox_tools")
     assert runner.calls[1][-2:] == ("astra:test", "fixture")
+    for command in runner.calls:
+        mount = next(arg for arg in command if arg.startswith("--mount="))
+        if workspace_volume is None:
+            assert mount.startswith(f"--mount=type=bind,src={tmp_path},dst=/workspace")
+            assert "volume-subpath" not in mount
+        else:
+            assert mount.startswith(f"--mount=type=volume,src={workspace_volume},dst=/workspace")
+            assert f"volume-subpath={tmp_path.name}," in mount
 
 
 def test_docker_unavailability_fails_closed_for_both_adapters(tmp_path: Path) -> None:
@@ -263,7 +277,9 @@ def test_git_worktree_factory_binds_worker_to_isolated_worktree(tmp_path: Path) 
     factory.validate(task, workspace)
     (workspace / "worker.txt").write_text("isolated\n", encoding="utf-8")
     assert not (root / "worker.txt").exists()
-    factory._managers[str(task.id)].rollback(str(task.id))
+    with pytest.raises(Exception, match="authenticated Git principal required"):
+        factory._managers[str(task.id)].rollback(str(task.id))
+    assert workspace.exists()
 
 
 def test_git_worktree_factory_rejects_unapproved_worktree(tmp_path: Path) -> None:
@@ -420,7 +436,7 @@ def test_policy_execution_guard_enforces_task_step_budget(tmp_path: Path) -> Non
         )
     )
     policy_guard = PolicyExecutionGuard(
-        store, PolicyEngine(PolicyConfig()), Actor(actor_id="developer", role="developer")
+        store, PolicyEngine(PolicyConfig()), principal(actor_id="developer", role="developer")
     )
 
     policy_guard(task)
@@ -434,9 +450,9 @@ def test_worker_rechecks_durable_policy_between_actions(tmp_path: Path, denial: 
     root = make_git_repo(tmp_path)
     store = StateStore("sqlite:///:memory:")
     policy = PolicyEngine()
-    developer = Actor(actor_id="dev", role="developer")
-    reviewer = Actor(actor_id="reviewer", role="reviewer")
-    service = TaskService(store, policy)
+    developer = principal(actor_id="dev", role="developer")
+    reviewer = principal(actor_id="reviewer", role="reviewer")
+    service = BoundTestService(store, policy)
     task = service.submit(
         developer, SubmitRequest(prompt="work", repo_path=str(root), risk=RiskTier.T2)
     )

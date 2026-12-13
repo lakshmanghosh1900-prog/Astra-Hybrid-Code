@@ -3,16 +3,28 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from .auth import AuthenticationError, require_authenticated
 from .git_safety import GitSafety, GitSafetyError
-from .persistence import AuditEvent, AuditLog, PersistenceError, StateStore, TaskScope
+from .persistence import (
+    ApplyJournalRecord,
+    AuditEvent,
+    AuditLog,
+    PersistenceError,
+    StateStore,
+    TaskScope,
+)
 from .policy import Action, Actor, PolicyDenied, PolicyEngine, Role
 from .runtime import TERMINAL_STATES, RiskTier, Task, TaskState, TaskStateMachine
 
@@ -30,6 +42,38 @@ class SubmitRequest(BaseModel):
     risk: RiskTier = RiskTier.T1
 
 
+def privileged(method: Callable[..., Task]) -> Callable[..., Task]:
+    """Validate an authenticated, task-specific generation before any side effect."""
+
+    @wraps(method)
+    def guarded(
+        self: TaskService,
+        actor: Actor,
+        task_id: UUID | str,
+        *args: object,
+        binding: str | None = None,
+        **kwargs: object,
+    ) -> Task:
+        self._authenticate(actor)
+        try:
+            with self.store.sessions.begin() as session:
+                self.store.lock_writer()
+                if session.get(ApplyJournalRecord, str(task_id)) is not None:
+                    raise ServiceError("pending apply requires recovery")
+                task = self._get(task_id)
+                expected = self.binding(actor, task_id, method.__name__)
+                if binding is None or not hmac.compare_digest(binding, expected):
+                    raise ServiceError("invalid actor/task/state/generation binding")
+                self.store.consume_generation(task_id, self.store.generation(task_id))
+                if task.state in TERMINAL_STATES:
+                    raise ServiceError("terminal task cannot be mutated")
+                return method(self, actor, task_id, *args, **kwargs)
+        except PersistenceError as exc:
+            raise ServiceError(str(exc)) from exc
+
+    return guarded
+
+
 class TaskService:
     def __init__(
         self,
@@ -42,6 +86,7 @@ class TaskService:
         self.policy = policy
         self.audit = audit or AuditLog(store)
         self.gateway = gateway
+        self._binding_key = secrets.token_bytes(32)
         self._sync_kill_switch()
         for approval in store.approvals():
             task = store.get_task(approval.task_id)
@@ -65,6 +110,28 @@ class TaskService:
                     approval.spec_hash,
                     approval.scope_hash,
                 )
+
+    @staticmethod
+    def _authenticate(actor: Actor) -> None:
+        try:
+            require_authenticated(actor)
+        except AuthenticationError as exc:
+            raise ServiceError(str(exc)) from exc
+
+    def binding(self, actor: Actor, task_id: UUID | str, operation: str) -> str:
+        self._authenticate(actor)
+        task = self.get(actor, task_id)
+        message = json.dumps(
+            {
+                "actor": actor.model_dump(),
+                "task": task.model_dump(mode="json"),
+                "generation": self.store.generation(task_id),
+                "operation": operation,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+        return hmac.new(self._binding_key, message, hashlib.sha256).hexdigest()
 
     @staticmethod
     def _spec_hash(task: Task) -> str:
@@ -121,11 +188,13 @@ class TaskService:
         return enabled
 
     def get_kill_switch(self, actor: Actor) -> bool:
+        self._authenticate(actor)
         if actor.role != Role.ADMIN:
             raise ServiceError("only an admin can read the kill switch")
         return self._sync_kill_switch()
 
     def set_kill_switch(self, actor: Actor, enabled: bool) -> bool:
+        self._authenticate(actor)
         if actor.role != Role.ADMIN:
             raise ServiceError("only an admin can change the kill switch")
         self.store.set_kill_switch(enabled)
@@ -136,6 +205,7 @@ class TaskService:
         return enabled
 
     def submit(self, actor: Actor, request: SubmitRequest) -> Task:
+        self._authenticate(actor)
         self._sync_kill_switch()
         task = Task(prompt=request.prompt, repo_path=request.repo_path, risk=request.risk)
         if not Path(request.repo_path).is_dir():
@@ -201,11 +271,14 @@ class TaskService:
         if not decision.allowed:
             raise ServiceError(decision.reason)
 
-    def approve(self, actor: Actor, task_id: UUID | str) -> Task:
+    @privileged
+    def approve(self, actor: Actor, task_id: UUID | str, *, rea_operator: bool = False) -> Task:
         task = self._get(task_id)
         if task.state is not TaskState.AWAITING_APPROVAL:
             raise ServiceError("task is not awaiting approval")
-        if actor.role not in {Role.REVIEWER, Role.ADMIN}:
+        if actor.role not in {Role.REVIEWER, Role.ADMIN} and not (
+            rea_operator and actor.role == Role.OPERATOR
+        ):
             raise ServiceError("only a reviewer or admin can approve tasks")
         submitter = next(
             (event.actor for event in self.audit.events(str(task.id)) if event.action == "submit"),
@@ -235,6 +308,7 @@ class TaskService:
         except PolicyDenied as exc:
             raise ServiceError(str(exc)) from exc
 
+    @privileged
     def deny(self, actor: Actor, task_id: UUID | str, reason: str) -> Task:
         task = self._get(task_id)
         try:
@@ -254,6 +328,7 @@ class TaskService:
         self.audit.append(actor.actor_id, "deny", str(task.id), "blocked", {"reason": reason[:500]})
         return task
 
+    @privileged
     def request_execution(self, actor: Actor, task_id: UUID | str) -> Task:
         """Authorize and queue execution for the dedicated worker."""
         self._sync_kill_switch()
@@ -295,8 +370,11 @@ class TaskService:
         except PersistenceError as exc:
             raise ServiceError(str(exc)) from exc
         self.audit.append(actor.actor_id, "execute_requested", str(task.id), "queued")
+        # Queueing is the durable Running transition for the external audit ledger.
+        self.store.notify_transition(task.id, task.state, TaskState.PLANNED)
         return task
 
+    @privileged
     def cancel(self, actor: Actor, task_id: UUID | str) -> Task:
         task = self._get(task_id)
         self._read_decision(actor, task)

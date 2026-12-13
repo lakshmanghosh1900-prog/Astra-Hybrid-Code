@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
+from typing import Literal
 from uuid import UUID
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -13,6 +14,7 @@ from .. import __version__
 from ..agents import Plan
 from ..config import Settings
 from ..control_plane import (
+    AuditEventSummary,
     AuditReport,
     ControlPlaneError,
     ControlPlaneNotFound,
@@ -21,8 +23,15 @@ from ..control_plane import (
     TaskPlan,
     TaskView,
 )
+from ..git_safety import GitSafety, GitSafetyError
 from ..policy import Actor
 from ..runtime import RiskTier
+
+
+class DashboardAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(default="", max_length=2000)
+    approver_id: str | None = Field(default=None, max_length=256)
 
 
 class CreateTaskRequest(BaseModel):
@@ -50,6 +59,11 @@ def add_v1_routes(
     actor_from_authorization: Callable[[str | None], Actor],
     settings: Settings,
 ) -> None:
+    @api.get("/api/v1/session")
+    def dashboard_session(authorization: str | None = Header(default=None)) -> dict[str, str]:
+        actor = actor_from_authorization(authorization)
+        return {"actor_id": actor.actor_id, "role": actor.role}
+
     @api.get("/api/v1/health")
     def v1_health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
@@ -72,7 +86,16 @@ def add_v1_routes(
             task = control.create_task(actor, plan, settings.repo_root)
         except ControlPlaneError as exc:
             raise _http_error(exc) from exc
-        return TaskView.from_task(task)
+        return TaskView.from_task(task, settings.default_model)
+
+    @api.get("/api/v1/tasks", response_model=list[TaskView])
+    def list_tasks(authorization: str | None = Header(default=None)) -> list[TaskView]:
+        actor = actor_from_authorization(authorization)
+        try:
+            tasks = get_control_plane().list_tasks(actor, settings.repo_root)
+        except ControlPlaneError as exc:
+            raise _http_error(exc) from exc
+        return [TaskView.from_task(task, settings.default_model) for task in tasks]
 
     @api.get("/api/v1/tasks/{task_id}", response_model=TaskView)
     def task_status(task_id: UUID, authorization: str | None = Header(default=None)) -> TaskView:
@@ -81,12 +104,88 @@ def add_v1_routes(
             task = get_control_plane().get_task(actor, task_id, settings.repo_root)
         except ControlPlaneError as exc:
             raise _http_error(exc) from exc
-        return TaskView.from_task(task)
+        return TaskView.from_task(task, settings.default_model)
+
+    @api.post("/api/v1/tasks/{task_id}/{operation}")
+    def dashboard_action(
+        task_id: UUID,
+        operation: Literal["approve", "deny", "cancel"],
+        request: DashboardAction,
+        authorization: str | None = Header(default=None),
+    ) -> TaskView:
+        actor = actor_from_authorization(authorization)
+        try:
+            task = get_control_plane().dashboard_action(
+                actor, task_id, operation, request.reason, request.approver_id
+            )
+        except ControlPlaneError as exc:
+            raise _http_error(exc) from exc
+        return TaskView.from_task(task, settings.default_model)
+
+    @api.get("/api/v1/tasks/{task_id}/diff")
+    def task_diff(
+        task_id: UUID, authorization: str | None = Header(default=None)
+    ) -> dict[str, str]:
+        actor = actor_from_authorization(authorization)
+        control = get_control_plane()
+        try:
+            task = control.get_task(actor, task_id)
+            scope = control.service.store.get_scope(task_id)
+            if scope is None:
+                raise HTTPException(404, "No recorded task scope")
+            diff = GitSafety(task.repo_path).task_diff(str(task_id), scope.base_revision)
+        except ControlPlaneError as exc:
+            raise _http_error(exc) from exc
+        except (GitSafetyError, OSError, RuntimeError) as exc:
+            raise HTTPException(404, "Task worktree unavailable") from exc
+        return {"task_id": str(task_id), "diff": diff}
+
+    @api.get("/api/v1/tasks/{task_id}/result")
+    def task_result(
+        task_id: UUID, authorization: str | None = Header(default=None)
+    ) -> dict[str, object]:
+        actor = actor_from_authorization(authorization)
+        control = get_control_plane()
+        try:
+            task = control.get_task(actor, task_id)
+        except ControlPlaneError as exc:
+            raise _http_error(exc) from exc
+        store = control.service.store
+        execution = store.get_execution_request(task_id)
+        result = store.get_execution_result(task_id) or {}
+        plan = next(
+            (
+                event.metadata
+                for event in control.service.audit.events(str(task_id))
+                if event.action == "plan_generated"
+            ),
+            None,
+        )
+        generated = result.get("plan")
+        if isinstance(generated, dict):
+            plan = {
+                "goal": generated.get("goal"),
+                "tools": [
+                    step.get("tool")
+                    for step in generated.get("steps", [])
+                    if isinstance(step, dict)
+                ],
+            }
+        return {
+            "plan": plan,
+            "state": task.state,
+            "steps": task.steps,
+            "repairs": task.repairs,
+            "execution": execution.status if execution else "Not queued",
+            "result_recorded": bool(result),
+        }
 
     @api.get("/api/v1/tasks/{task_id}/events")
     async def task_events(
         task_id: UUID,
         request: Request,
+        after: int = Query(default=0, ge=0),
+        last_event_id: int | None = Header(default=None, alias="Last-Event-ID", ge=0),
         authorization: str | None = Header(default=None),
     ) -> StreamingResponse:
         actor = actor_from_authorization(authorization)
@@ -103,7 +202,13 @@ def add_v1_routes(
             control.record_stream_disconnect(actor, task_id)
 
         async def stream() -> AsyncIterator[str]:
-            async for frame in control.stream(actor, task_id, disconnected, on_disconnect):
+            async for frame in control.stream(
+                actor,
+                task_id,
+                disconnected,
+                on_disconnect,
+                after=max(after, last_event_id or 0),
+            ):
                 yield frame
 
         return StreamingResponse(
@@ -115,6 +220,14 @@ def add_v1_routes(
                 "X-Accel-Buffering": "no",
             },
         )
+
+    @api.get("/api/v1/audit/events", response_model=list[AuditEventSummary])
+    def audit_events(authorization: str | None = Header(default=None)) -> list[AuditEventSummary]:
+        actor = actor_from_authorization(authorization)
+        try:
+            return get_control_plane().audit_event_summaries(actor, settings.repo_root)
+        except ControlPlaneError as exc:
+            raise _http_error(exc) from exc
 
     @api.get("/api/v1/audit/verify", response_model=AuditReport)
     def audit_verify(authorization: str | None = Header(default=None)) -> AuditReport:

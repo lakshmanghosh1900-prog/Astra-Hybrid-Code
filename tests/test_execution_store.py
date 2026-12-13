@@ -5,7 +5,6 @@ from threading import Barrier
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 from astra_coder.agents import Plan, PlanAction, ReviewResult
@@ -15,14 +14,15 @@ from astra_coder.config import Settings
 from astra_coder.git_safety import GitSafety
 from astra_coder.orchestrator import OrchestrationResult
 from astra_coder.persistence import AuditLog, PersistenceError, StateStore
-from astra_coder.policy import Action, Actor, PolicyEngine, Role
+from astra_coder.policy import Action, PolicyEngine, Role
 from astra_coder.runtime import RiskTier, Task, TaskLimits, TaskState
 from astra_coder.service import ServiceError, SubmitRequest, TaskService
 from astra_coder.verification import GateName, GateResult, GateStatus, VerificationSummary
+from r04_clients import BoundTestClient, BoundTestService, principal
 
-DEVELOPER = Actor(actor_id="developer", role=Role.DEVELOPER)
-REVIEWER = Actor(actor_id="reviewer", role=Role.REVIEWER)
-ADMIN = Actor(actor_id="administrator", role=Role.ADMIN)
+DEVELOPER = principal(actor_id="developer", role=Role.DEVELOPER)
+REVIEWER = principal(actor_id="reviewer", role=Role.REVIEWER)
+ADMIN = principal(actor_id="administrator", role=Role.ADMIN)
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def service(store: StateStore, monkeypatch: pytest.MonkeyPatch) -> TaskService:
     # scope/approval persistence, policy decisions, and HTTP authentication.
     monkeypatch.setattr(GitSafety, "_ensure_repo", lambda _self: None)
     monkeypatch.setattr(GitSafety, "current_revision", lambda _self: "a" * 40)
-    return TaskService(store, PolicyEngine())
+    return BoundTestService(store, PolicyEngine())
 
 
 def approved_task(service: TaskService, root: Path) -> Task:
@@ -128,8 +128,8 @@ def test_two_stores_claim_atomically_without_double_claims(
     "role", [Role.VIEWER, Role.DEVELOPER, Role.REVIEWER, Role.OPERATOR, "unknown"]
 )
 def test_kill_switch_routes_require_admin(service: TaskService, role: str) -> None:
-    resolver = TokenPrincipalResolver({"fixture-principal": Actor(actor_id="user", role=role)})
-    client = TestClient(create_app(service, resolver))
+    resolver = TokenPrincipalResolver({"fixture-principal": principal(actor_id="user", role=role)})
+    client = BoundTestClient(create_app(service, resolver))
     headers = {"Authorization": "Bearer fixture-principal"}
 
     assert client.get("/controls/kill-switch", headers=headers).status_code == 403
@@ -143,7 +143,7 @@ def test_kill_switch_routes_require_admin(service: TaskService, role: str) -> No
 
 
 def test_kill_switch_routes_require_trusted_authentication(service: TaskService) -> None:
-    client = TestClient(create_app(service, TokenPrincipalResolver({"fixture-admin": ADMIN})))
+    client = BoundTestClient(create_app(service, TokenPrincipalResolver({"fixture-admin": ADMIN})))
     for headers in ({}, {"X-Astra-Role": "admin"}, {"Authorization": "Bearer invalid"}):
         assert client.get("/controls/kill-switch", headers=headers).status_code == 401
         assert (
@@ -159,14 +159,14 @@ def test_kill_switch_is_durable_and_refreshes_existing_services(
     service: TaskService, tmp_path: Path
 ) -> None:
     task = service.submit(DEVELOPER, SubmitRequest(prompt="run", repo_path=str(tmp_path)))
-    second = TaskService(StateStore(str(service.store.engine.url)), PolicyEngine())
-    client = TestClient(create_app(service, TokenPrincipalResolver({"fixture-admin": ADMIN})))
+    second = BoundTestService(StateStore(str(service.store.engine.url)), PolicyEngine())
+    client = BoundTestClient(create_app(service, TokenPrincipalResolver({"fixture-admin": ADMIN})))
     headers = {"Authorization": "Bearer fixture-admin"}
 
     assert client.get("/controls/kill-switch", headers=headers).json() == {"enabled": False}
     response = client.post("/controls/kill-switch", headers=headers, json={"enabled": True})
     assert response.status_code == 200 and response.json() == {"enabled": True}
-    reopened = TaskService(StateStore(str(service.store.engine.url)), PolicyEngine())
+    reopened = BoundTestService(StateStore(str(service.store.engine.url)), PolicyEngine())
     assert reopened.get_kill_switch(ADMIN)
     assert reopened.policy.kill_switch_enabled
     with pytest.raises(ServiceError, match="kill switch"):
@@ -186,7 +186,7 @@ def test_kill_switch_is_durable_and_refreshes_existing_services(
 
 
 def test_kill_switch_api_rejects_coerced_boolean(service: TaskService) -> None:
-    client = TestClient(create_app(service, TokenPrincipalResolver({"fixture-admin": ADMIN})))
+    client = BoundTestClient(create_app(service, TokenPrincipalResolver({"fixture-admin": ADMIN})))
     response = client.post(
         "/controls/kill-switch",
         headers={"Authorization": "Bearer fixture-admin"},
@@ -299,7 +299,7 @@ def test_finalize_execution_preserves_external_cancellation_or_block(
     service.store.claim_next_execution("worker-a")
     stale_task = task.model_copy(update={"state": TaskState.SUCCEEDED, "steps": 4})
     result = rich_result(stale_task)
-    external = TaskService(StateStore(str(service.store.engine.url)), PolicyEngine())
+    external = BoundTestService(StateStore(str(service.store.engine.url)), PolicyEngine())
     if external_state is TaskState.CANCELLED:
         stopped = external.cancel(DEVELOPER, task.id)
     else:
@@ -445,7 +445,7 @@ def test_restart_does_not_restore_approval_under_replaced_scope_hashes(
         scope.scope_hash = service._scope_hash(task, scope.base_revision)
     service.store.save_task(task)
     service.store.save_scope(scope)
-    restarted = TaskService(StateStore(str(service.store.engine.url)), PolicyEngine())
+    restarted = BoundTestService(StateStore(str(service.store.engine.url)), PolicyEngine())
 
     decision = restarted.policy.evaluate(
         DEVELOPER,
@@ -466,7 +466,8 @@ def test_api_restart_preserves_worker_requests_and_worker_restart_recovers_only_
 ) -> None:
     tasks: dict[str, Task] = {}
     for name in ("worker-a", "worker-b", "queued", "standalone"):
-        task = Task(prompt=name, repo_path=str(tmp_path), state=TaskState.CONTEXT_BUILT)
+        state = TaskState.EDITING if name == "standalone" else TaskState.CONTEXT_BUILT
+        task = Task(prompt=name, repo_path=str(tmp_path), state=state)
         store.save_task(task)
         store.save_approval(task.id, "reviewer", "", "a" * 64, "b" * 64, "1")
         tasks[name] = task

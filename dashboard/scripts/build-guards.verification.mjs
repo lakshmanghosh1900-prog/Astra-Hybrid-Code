@@ -73,7 +73,9 @@ test('inherited process and local env assignment guards', async () => {
 });
 test('Docker ownership, isolated build context and EOF hygiene', async () => {
  const text = await readFile(new URL('../Dockerfile', import.meta.url), 'utf8');
- assert.match(text, /RUN chown -R node:node \/app\s+USER node/);
+ assert.match(text, /RUN mkdir \.next && chown node:node \.next\s+USER node/);
+ assert.doesNotMatch(text, /chown -R node:node \/app/);
+ assert.match(text, /ASTRA_NEXT_TMPFS=1/);
  assert.ok(text.endsWith('\n') && !text.endsWith('\n\n'));
  assert.doesNotMatch(text, /RUN npm run build/);
  const ignore = await readFile(new URL('../.dockerignore', import.meta.url), 'utf8');
