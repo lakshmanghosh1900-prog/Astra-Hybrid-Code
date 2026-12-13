@@ -1,35 +1,27 @@
 # W7 reconciliation — December 14, 2026
 
-**All execution gates passed. W7 closure remains pending because the committed `api.py` is empty.**
+**PASS — W7 CLOSED, BASELINE REPRODUCIBLE**
 
-## Committed baseline
+## Verified baseline
 
-`stage13-control-plane` points directly to `0469fbbbc56ee8e043be34ad36318c13e569ab2d`. Its sole parent is `2ac0b8c60f62528ef8886d042a871ed88a29b367`. There is no separate merge commit at HEAD.
+The final run on `stage13-control-plane` tested `f3dfff22b7bad4780caa50730aba1cc687498fda`. The working tree was clean before and after testing with 0 modified, 0 untracked and 0 deleted files. Git tracks `src/astra_coder/paths.py` in this revision.
 
-| Working tree | Modified | Untracked | Deleted |
-| --- | ---: | ---: | ---: |
-| Before verification | 0 | 0 | 0 |
-| After tests, before report | 0 | 0 | 0 |
-| Including this report | 0 | 1 | 0 |
+api.py restored: 8374 bytes from 2ac0b8c, committed as d5c796a, verified.
 
-Git tracks `src/astra_coder/paths.py` in HEAD. Git also tracks `src/astra_coder/api.py`, but its size fell from 8,151 bytes in the parent to zero in HEAD. Python resolves `astra_coder.api` to `src/astra_coder/api/__init__.py`, so passing tests cannot establish restoration of the old file.
+Commit `d5c796a` restored 223 lines after snapshot `0469fbb`. The Windows checkout uses CRLF. Git stores 8,151 bytes with LF endings. The blob ID for `src/astra_coder/api.py` matches `2ac0b8c` exactly (`845f67981a4500f7f4117b023abf064d097a3b63`).
 
-## Verification
+## Final verification
 
-WSL Ubuntu used `.venv-linux`. The first full run passed 933 tests in 638.90 seconds. Initially mypy could not locate the typed package and WSL Git flagged CRLF whitespace. The rerun used the Stage 15 settings `MYPYPATH=src`, `ASTRA_DATABASE_URL=sqlite:///:memory:`, `ASTRA_STAGE13_CACHED_RUNTIME=1` and process-local Git `core.autocrlf=true`.
+The run used Ubuntu on WSL with `.venv-linux`, Docker Desktop, `MYPYPATH=src`, `ASTRA_DATABASE_URL=sqlite:///:memory:`, `ASTRA_STAGE13_CACHED_RUNTIME=1` and process-local Git `core.autocrlf=true`.
 
 | Gate | Result |
 | --- | --- |
-| `pytest -rs` | 933 passed, 0 failed, 0 skipped, 3 deprecation warnings in 171.32 seconds |
+| `pytest -rs` | 933 passed, 0 failed, 0 skipped, 3 deprecation warnings in 161.87 seconds |
 | `ruff check .` | Passed |
-| `ruff format --check .` | Passed |
-| `mypy` | Passed on 70 source files |
+| `ruff format --check .` | 136 files already formatted |
+| `mypy` | No issues in 70 source files |
 | `git diff --check` | Passed |
-| Docker Desktop | Engine 29.8.2 responded on Windows and through `docker.exe` in Ubuntu. The native WSL Docker client was unavailable. |
-| Targeted tests | 12 passed, 0 failed, 0 skipped in 48.78 seconds |
 
-The targeted run exercised `tests/test_stage13_cli_api.py::test_stage13_real_worker_lifecycle_in_docker`, `tests/test_stage14_dashboard.py`, `tests/test_benchmark.py` and `tests/test_benchmark_runner.py`. Stage 13 runs the live Compose lifecycle. The dashboard and benchmark suites have no separate Docker lifecycle test.
-
-No source changes, commits or pushes were made. Confirm whether the empty legacy file is intentional before certifying restoration.
+The full suite included the Stage 13 Docker worker lifecycle. The earlier targeted run on `0469fbb` also passed all 12 cases across the Docker lifecycle, Stage 14 dashboard and Stage 15 benchmarks in 48.78 seconds.
 
 Request signed by Lakshman Ghosh (Human Sovereign Root).
