@@ -1,0 +1,40 @@
+{
+  "task_id": "B013",
+  "family": "pair",
+  "prompt": "Add truncated percentage tax to subtotal",
+  "examples": [
+    [
+      [
+        250,
+        10
+      ],
+      275
+    ],
+    [
+      [
+        99,
+        3
+      ],
+      101
+    ]
+  ],
+  "checks": [
+    [
+      [
+        101,
+        50
+      ],
+      151
+    ],
+    [
+      [
+        0,
+        8
+      ],
+      0
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

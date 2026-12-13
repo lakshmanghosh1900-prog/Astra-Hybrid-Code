@@ -1,0 +1,36 @@
+{
+  "task_id": "B056",
+  "family": "text",
+  "prompt": "Normalize airport codes by trimming and uppercasing",
+  "examples": [
+    [
+      [
+        " abc "
+      ],
+      "ABC"
+    ],
+    [
+      [
+        " Us"
+      ],
+      "US"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        " x "
+      ],
+      "X"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

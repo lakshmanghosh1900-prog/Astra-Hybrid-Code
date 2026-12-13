@@ -1,0 +1,40 @@
+{
+  "task_id": "B019",
+  "family": "pair",
+  "prompt": "Convert MiB plus residual KiB to KiB",
+  "examples": [
+    [
+      [
+        2,
+        5
+      ],
+      2053
+    ],
+    [
+      [
+        0,
+        8
+      ],
+      8
+    ]
+  ],
+  "checks": [
+    [
+      [
+        1,
+        1023
+      ],
+      2047
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      0
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

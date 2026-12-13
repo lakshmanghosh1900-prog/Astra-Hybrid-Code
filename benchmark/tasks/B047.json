@@ -1,0 +1,36 @@
+{
+  "task_id": "B047",
+  "family": "text",
+  "prompt": "Extract last path component preserving empty tail",
+  "examples": [
+    [
+      [
+        "a/b"
+      ],
+      "b"
+    ],
+    [
+      [
+        "dir/"
+      ],
+      ""
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "file"
+      ],
+      "file"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

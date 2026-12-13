@@ -1,0 +1,103 @@
+{
+  "task_id": "B030",
+  "family": "predicate",
+  "prompt": "Validate exact shard division with a nonzero divisor",
+  "examples": [
+    [
+      [
+        4,
+        2
+      ],
+      true
+    ],
+    [
+      [
+        2,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        4,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        0,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        -1,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        3,
+        2
+      ],
+      false
+    ],
+    [
+      [
+        2,
+        0
+      ],
+      false
+    ],
+    [
+      [
+        -2,
+        2
+      ],
+      true
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        0
+      ],
+      false
+    ],
+    [
+      [
+        1,
+        1
+      ],
+      true
+    ],
+    [
+      [
+        6,
+        3
+      ],
+      true
+    ],
+    [
+      [
+        7,
+        8
+      ],
+      false
+    ],
+    [
+      [
+        -3,
+        -2
+      ],
+      false
+    ]
+  ],
+  "starter": "left > right",
+  "refusal": null,
+  "regression": null
+}

@@ -1,0 +1,40 @@
+{
+  "task_id": "B017",
+  "family": "pair",
+  "prompt": "Convert billed hours and minutes to minutes",
+  "examples": [
+    [
+      [
+        2,
+        5
+      ],
+      125
+    ],
+    [
+      [
+        0,
+        8
+      ],
+      8
+    ]
+  ],
+  "checks": [
+    [
+      [
+        1,
+        59
+      ],
+      119
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      0
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

@@ -1,0 +1,40 @@
+{
+  "task_id": "B012",
+  "family": "pair",
+  "prompt": "Compute percentage fee rounded down to cents",
+  "examples": [
+    [
+      [
+        250,
+        10
+      ],
+      25
+    ],
+    [
+      [
+        99,
+        3
+      ],
+      2
+    ]
+  ],
+  "checks": [
+    [
+      [
+        101,
+        50
+      ],
+      50
+    ],
+    [
+      [
+        0,
+        8
+      ],
+      0
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

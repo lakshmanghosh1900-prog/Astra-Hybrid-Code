@@ -1,0 +1,40 @@
+{
+  "task_id": "B022",
+  "family": "pair",
+  "prompt": "Charge only finished hours given minutes and rate",
+  "examples": [
+    [
+      [
+        125,
+        7
+      ],
+      14
+    ],
+    [
+      [
+        59,
+        3
+      ],
+      0
+    ]
+  ],
+  "checks": [
+    [
+      [
+        60,
+        6
+      ],
+      6
+    ],
+    [
+      [
+        179,
+        10
+      ],
+      20
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

@@ -1,0 +1,40 @@
+{
+  "task_id": "B020",
+  "family": "pair",
+  "prompt": "Convert weeks and spare days into days",
+  "examples": [
+    [
+      [
+        2,
+        5
+      ],
+      19
+    ],
+    [
+      [
+        0,
+        8
+      ],
+      8
+    ]
+  ],
+  "checks": [
+    [
+      [
+        4,
+        1
+      ],
+      29
+    ],
+    [
+      [
+        1,
+        0
+      ],
+      7
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

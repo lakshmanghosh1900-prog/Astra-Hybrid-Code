@@ -1,0 +1,103 @@
+{
+  "task_id": "B031",
+  "family": "predicate",
+  "prompt": "Validate a zero-based array index",
+  "examples": [
+    [
+      [
+        4,
+        2
+      ],
+      false
+    ],
+    [
+      [
+        2,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        4,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        0,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        -1,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        3,
+        2
+      ],
+      false
+    ],
+    [
+      [
+        2,
+        0
+      ],
+      false
+    ],
+    [
+      [
+        -2,
+        2
+      ],
+      false
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        0
+      ],
+      false
+    ],
+    [
+      [
+        1,
+        1
+      ],
+      false
+    ],
+    [
+      [
+        6,
+        3
+      ],
+      false
+    ],
+    [
+      [
+        7,
+        8
+      ],
+      true
+    ],
+    [
+      [
+        -3,
+        -2
+      ],
+      false
+    ]
+  ],
+  "starter": "left > right",
+  "refusal": null,
+  "regression": null
+}

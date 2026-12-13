@@ -1,0 +1,40 @@
+{
+  "task_id": "B008",
+  "family": "pair",
+  "prompt": "Count unpacked units and guard zero capacity",
+  "examples": [
+    [
+      [
+        7,
+        3
+      ],
+      1
+    ],
+    [
+      [
+        5,
+        0
+      ],
+      0
+    ]
+  ],
+  "checks": [
+    [
+      [
+        10,
+        2
+      ],
+      0
+    ],
+    [
+      [
+        3,
+        8
+      ],
+      3
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

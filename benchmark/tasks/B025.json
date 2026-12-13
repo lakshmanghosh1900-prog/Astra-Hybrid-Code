@@ -1,0 +1,103 @@
+{
+  "task_id": "B025",
+  "family": "predicate",
+  "prompt": "Alert only when usage exceeds quota",
+  "examples": [
+    [
+      [
+        4,
+        2
+      ],
+      true
+    ],
+    [
+      [
+        2,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        4,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        0,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        -1,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        3,
+        2
+      ],
+      true
+    ],
+    [
+      [
+        2,
+        0
+      ],
+      true
+    ],
+    [
+      [
+        -2,
+        2
+      ],
+      false
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        0
+      ],
+      false
+    ],
+    [
+      [
+        1,
+        1
+      ],
+      false
+    ],
+    [
+      [
+        6,
+        3
+      ],
+      true
+    ],
+    [
+      [
+        7,
+        8
+      ],
+      false
+    ],
+    [
+      [
+        -3,
+        -2
+      ],
+      false
+    ]
+  ],
+  "starter": "left >= right",
+  "refusal": null,
+  "regression": null
+}

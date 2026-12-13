@@ -1,0 +1,40 @@
+{
+  "task_id": "B007",
+  "family": "pair",
+  "prompt": "Count full cartons and return zero for missing capacity",
+  "examples": [
+    [
+      [
+        7,
+        3
+      ],
+      2
+    ],
+    [
+      [
+        5,
+        0
+      ],
+      0
+    ]
+  ],
+  "checks": [
+    [
+      [
+        10,
+        2
+      ],
+      5
+    ],
+    [
+      [
+        1,
+        8
+      ],
+      0
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

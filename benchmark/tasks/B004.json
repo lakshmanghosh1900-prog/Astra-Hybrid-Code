@@ -1,0 +1,40 @@
+{
+  "task_id": "B004",
+  "family": "pair",
+  "prompt": "Keep the larger replay cursor when events arrive out of order",
+  "examples": [
+    [
+      [
+        7,
+        3
+      ],
+      7
+    ],
+    [
+      [
+        2,
+        5
+      ],
+      5
+    ]
+  ],
+  "checks": [
+    [
+      [
+        10,
+        10
+      ],
+      10
+    ],
+    [
+      [
+        0,
+        1
+      ],
+      1
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": "test_stage14_dashboard.py::test_dashboard_api_workflow"
+}

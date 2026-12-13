@@ -1,0 +1,47 @@
+{
+  "task_id": "B059",
+  "family": "aggregate",
+  "prompt": "Sum only positive payments",
+  "examples": [
+    [
+      [
+        [
+          3,
+          -2,
+          3
+        ]
+      ],
+      6
+    ],
+    [
+      [
+        [
+          -1
+        ]
+      ],
+      0
+    ]
+  ],
+  "checks": [
+    [
+      [
+        []
+      ],
+      0
+    ],
+    [
+      [
+        [
+          2,
+          0,
+          -4,
+          7
+        ]
+      ],
+      9
+    ]
+  ],
+  "starter": "sum(values)",
+  "refusal": null,
+  "regression": null
+}

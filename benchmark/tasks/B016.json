@@ -1,0 +1,40 @@
+{
+  "task_id": "B016",
+  "family": "pair",
+  "prompt": "Wrap local hour after timezone offset",
+  "examples": [
+    [
+      [
+        23,
+        3
+      ],
+      2
+    ],
+    [
+      [
+        2,
+        -5
+      ],
+      21
+    ]
+  ],
+  "checks": [
+    [
+      [
+        12,
+        12
+      ],
+      0
+    ],
+    [
+      [
+        7,
+        0
+      ],
+      7
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

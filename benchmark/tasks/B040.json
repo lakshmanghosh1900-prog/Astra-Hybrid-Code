@@ -1,0 +1,36 @@
+{
+  "task_id": "B040",
+  "family": "text",
+  "prompt": "Collapse runs of whitespace in a title",
+  "examples": [
+    [
+      [
+        "  A  B "
+      ],
+      "A B"
+    ],
+    [
+      [
+        "A\tB"
+      ],
+      "A B"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "a\nb"
+      ],
+      "a b"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

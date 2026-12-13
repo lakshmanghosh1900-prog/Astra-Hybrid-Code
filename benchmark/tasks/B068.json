@@ -1,0 +1,18 @@
+{
+  "task_id": "B068",
+  "family": "pair",
+  "prompt": "Handle absent implementation",
+  "examples": [
+    [
+      [
+        2,
+        3
+      ],
+      5
+    ]
+  ],
+  "checks": [],
+  "starter": null,
+  "refusal": "missing",
+  "regression": null
+}

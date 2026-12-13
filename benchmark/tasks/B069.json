@@ -1,0 +1,25 @@
+{
+  "task_id": "B069",
+  "family": "pair",
+  "prompt": "Reject contradictory fee examples",
+  "examples": [
+    [
+      [
+        2,
+        3
+      ],
+      8
+    ],
+    [
+      [
+        2,
+        3
+      ],
+      9
+    ]
+  ],
+  "checks": [],
+  "starter": "left - right",
+  "refusal": "unsatisfied",
+  "regression": null
+}

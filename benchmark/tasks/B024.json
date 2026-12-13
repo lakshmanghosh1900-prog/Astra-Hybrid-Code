@@ -1,0 +1,103 @@
+{
+  "task_id": "B024",
+  "family": "predicate",
+  "prompt": "Detect cache expiry when now reaches deadline",
+  "examples": [
+    [
+      [
+        4,
+        2
+      ],
+      true
+    ],
+    [
+      [
+        2,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        4,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        0,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        -1,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        3,
+        2
+      ],
+      true
+    ],
+    [
+      [
+        2,
+        0
+      ],
+      true
+    ],
+    [
+      [
+        -2,
+        2
+      ],
+      false
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        0
+      ],
+      true
+    ],
+    [
+      [
+        1,
+        1
+      ],
+      true
+    ],
+    [
+      [
+        6,
+        3
+      ],
+      true
+    ],
+    [
+      [
+        7,
+        8
+      ],
+      false
+    ],
+    [
+      [
+        -3,
+        -2
+      ],
+      false
+    ]
+  ],
+  "starter": "left > right",
+  "refusal": null,
+  "regression": "test_stage11_context_cost.py::test_cache_rechecks_scope_and_expiry"
+}

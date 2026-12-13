@@ -1,0 +1,36 @@
+{
+  "task_id": "B046",
+  "family": "text",
+  "prompt": "Extract lowercase email domain after last at sign",
+  "examples": [
+    [
+      [
+        "a@SITE"
+      ],
+      "site"
+    ],
+    [
+      [
+        "a@b@C"
+      ],
+      "c"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "X@A.Co"
+      ],
+      "a.co"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

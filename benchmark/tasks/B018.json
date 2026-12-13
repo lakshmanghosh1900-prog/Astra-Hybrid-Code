@@ -1,0 +1,40 @@
+{
+  "task_id": "B018",
+  "family": "pair",
+  "prompt": "Combine whole dollars and cents without floats",
+  "examples": [
+    [
+      [
+        2,
+        5
+      ],
+      205
+    ],
+    [
+      [
+        0,
+        8
+      ],
+      8
+    ]
+  ],
+  "checks": [
+    [
+      [
+        10,
+        99
+      ],
+      1099
+    ],
+    [
+      [
+        1,
+        0
+      ],
+      100
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

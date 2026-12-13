@@ -1,0 +1,36 @@
+{
+  "task_id": "B037",
+  "family": "text",
+  "prompt": "Lowercase a label preserving surrounding spaces",
+  "examples": [
+    [
+      [
+        " Hi "
+      ],
+      " hi "
+    ],
+    [
+      [
+        "ABC"
+      ],
+      "abc"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "A_B"
+      ],
+      "a_b"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

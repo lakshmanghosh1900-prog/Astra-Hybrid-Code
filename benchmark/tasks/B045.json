@@ -1,0 +1,36 @@
+{
+  "task_id": "B045",
+  "family": "text",
+  "prompt": "Extract email local part before first at sign",
+  "examples": [
+    [
+      [
+        "User@site"
+      ],
+      "User"
+    ],
+    [
+      [
+        "a@b@c"
+      ],
+      "a"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "plain"
+      ],
+      "plain"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

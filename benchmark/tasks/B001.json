@@ -1,0 +1,40 @@
+{
+  "task_id": "B001",
+  "family": "pair",
+  "prompt": "Combine prompt and completion token counts",
+  "examples": [
+    [
+      [
+        7,
+        3
+      ],
+      10
+    ],
+    [
+      [
+        0,
+        5
+      ],
+      5
+    ]
+  ],
+  "checks": [
+    [
+      [
+        120,
+        30
+      ],
+      150
+    ],
+    [
+      [
+        0,
+        0
+      ],
+      0
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": "test_stage12_ledger.py::test_runtime_cost_capture_and_database_failure"
+}

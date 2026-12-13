@@ -1,0 +1,36 @@
+{
+  "task_id": "B038",
+  "family": "text",
+  "prompt": "Uppercase a country code preserving spaces",
+  "examples": [
+    [
+      [
+        " ab "
+      ],
+      " AB "
+    ],
+    [
+      [
+        "us"
+      ],
+      "US"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "a1"
+      ],
+      "A1"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

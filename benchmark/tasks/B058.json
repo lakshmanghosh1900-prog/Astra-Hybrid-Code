@@ -1,0 +1,36 @@
+{
+  "task_id": "B058",
+  "family": "text",
+  "prompt": "Return the last four characters of a reference",
+  "examples": [
+    [
+      [
+        "abcdef"
+      ],
+      "cdef"
+    ],
+    [
+      [
+        "12"
+      ],
+      "12"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "12345"
+      ],
+      "2345"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

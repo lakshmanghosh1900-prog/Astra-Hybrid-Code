@@ -1,0 +1,36 @@
+{
+  "task_id": "B050",
+  "family": "text",
+  "prompt": "Keep only digits in formatted phone numbers",
+  "examples": [
+    [
+      [
+        "+1 (34)"
+      ],
+      "134"
+    ],
+    [
+      [
+        "x8-2"
+      ],
+      "82"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "none"
+      ],
+      ""
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

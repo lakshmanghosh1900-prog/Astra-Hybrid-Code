@@ -1,0 +1,36 @@
+{
+  "task_id": "B057",
+  "family": "text",
+  "prompt": "Convert comma decimal separators to dots",
+  "examples": [
+    [
+      [
+        "1,2"
+      ],
+      "1.2"
+    ],
+    [
+      [
+        "0,00"
+      ],
+      "0.00"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "2.3"
+      ],
+      "2.3"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

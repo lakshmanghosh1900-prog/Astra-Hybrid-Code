@@ -1,0 +1,40 @@
+{
+  "task_id": "B023",
+  "family": "pair",
+  "prompt": "Sum single seats and two-seat bookings",
+  "examples": [
+    [
+      [
+        7,
+        3
+      ],
+      13
+    ],
+    [
+      [
+        2,
+        5
+      ],
+      12
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        8
+      ],
+      16
+    ],
+    [
+      [
+        15,
+        0
+      ],
+      15
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

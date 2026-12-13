@@ -1,0 +1,36 @@
+{
+  "task_id": "B051",
+  "family": "text",
+  "prompt": "Remove URL query from the first question mark",
+  "examples": [
+    [
+      [
+        "a?b?c"
+      ],
+      "a"
+    ],
+    [
+      [
+        "/path"
+      ],
+      "/path"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "?q"
+      ],
+      ""
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

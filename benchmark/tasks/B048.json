@@ -1,0 +1,36 @@
+{
+  "task_id": "B048",
+  "family": "text",
+  "prompt": "Left pad numeric postal codes to five digits",
+  "examples": [
+    [
+      [
+        "7"
+      ],
+      "00007"
+    ],
+    [
+      [
+        "123456"
+      ],
+      "123456"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "021"
+      ],
+      "00021"
+    ],
+    [
+      [
+        ""
+      ],
+      "00000"
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

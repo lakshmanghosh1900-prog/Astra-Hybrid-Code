@@ -1,0 +1,36 @@
+{
+  "task_id": "B053",
+  "family": "text",
+  "prompt": "Strip leading zeros retaining one for zero",
+  "examples": [
+    [
+      [
+        "0007"
+      ],
+      "7"
+    ],
+    [
+      [
+        "000"
+      ],
+      "0"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "0100"
+      ],
+      "100"
+    ],
+    [
+      [
+        ""
+      ],
+      "0"
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

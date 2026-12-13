@@ -1,0 +1,40 @@
+{
+  "task_id": "B021",
+  "family": "pair",
+  "prompt": "Return shortage given stock then demand",
+  "examples": [
+    [
+      [
+        7,
+        3
+      ],
+      0
+    ],
+    [
+      [
+        2,
+        5
+      ],
+      3
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        4
+      ],
+      4
+    ],
+    [
+      [
+        3,
+        3
+      ],
+      0
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

@@ -1,0 +1,103 @@
+{
+  "task_id": "B027",
+  "family": "predicate",
+  "prompt": "Allow an event strictly before the cutoff",
+  "examples": [
+    [
+      [
+        4,
+        2
+      ],
+      false
+    ],
+    [
+      [
+        2,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        4,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        0,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        -1,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        3,
+        2
+      ],
+      false
+    ],
+    [
+      [
+        2,
+        0
+      ],
+      false
+    ],
+    [
+      [
+        -2,
+        2
+      ],
+      true
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        0
+      ],
+      false
+    ],
+    [
+      [
+        1,
+        1
+      ],
+      false
+    ],
+    [
+      [
+        6,
+        3
+      ],
+      false
+    ],
+    [
+      [
+        7,
+        8
+      ],
+      true
+    ],
+    [
+      [
+        -3,
+        -2
+      ],
+      true
+    ]
+  ],
+  "starter": "left > right",
+  "refusal": null,
+  "regression": null
+}

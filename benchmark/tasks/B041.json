@@ -1,0 +1,36 @@
+{
+  "task_id": "B041",
+  "family": "text",
+  "prompt": "Build a lowercase hyphenated route slug",
+  "examples": [
+    [
+      [
+        " Big  Cat "
+      ],
+      "big-cat"
+    ],
+    [
+      [
+        "HELLO"
+      ],
+      "hello"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "a\tb"
+      ],
+      "a-b"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

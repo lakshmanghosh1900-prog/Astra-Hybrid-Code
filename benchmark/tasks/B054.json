@@ -1,0 +1,36 @@
+{
+  "task_id": "B054",
+  "family": "text",
+  "prompt": "Convert snake case separators into spaces",
+  "examples": [
+    [
+      [
+        "red_fox"
+      ],
+      "red fox"
+    ],
+    [
+      [
+        "a__b"
+      ],
+      "a  b"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "_v"
+      ],
+      " v"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

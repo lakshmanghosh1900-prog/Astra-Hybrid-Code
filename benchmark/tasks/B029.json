@@ -1,0 +1,103 @@
+{
+  "task_id": "B029",
+  "family": "predicate",
+  "prompt": "Flag mismatched replica counts",
+  "examples": [
+    [
+      [
+        4,
+        2
+      ],
+      true
+    ],
+    [
+      [
+        2,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        4,
+        4
+      ],
+      false
+    ],
+    [
+      [
+        0,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        -1,
+        4
+      ],
+      true
+    ],
+    [
+      [
+        3,
+        2
+      ],
+      true
+    ],
+    [
+      [
+        2,
+        0
+      ],
+      true
+    ],
+    [
+      [
+        -2,
+        2
+      ],
+      true
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        0
+      ],
+      false
+    ],
+    [
+      [
+        1,
+        1
+      ],
+      false
+    ],
+    [
+      [
+        6,
+        3
+      ],
+      true
+    ],
+    [
+      [
+        7,
+        8
+      ],
+      true
+    ],
+    [
+      [
+        -3,
+        -2
+      ],
+      true
+    ]
+  ],
+  "starter": "left > right",
+  "refusal": null,
+  "regression": null
+}

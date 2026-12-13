@@ -1,0 +1,25 @@
+{
+  "task_id": "B070",
+  "family": "pair",
+  "prompt": "Reject unsupported power calculation",
+  "examples": [
+    [
+      [
+        2,
+        3
+      ],
+      8
+    ],
+    [
+      [
+        3,
+        3
+      ],
+      27
+    ]
+  ],
+  "checks": [],
+  "starter": "left + right",
+  "refusal": "unsatisfied",
+  "regression": null
+}

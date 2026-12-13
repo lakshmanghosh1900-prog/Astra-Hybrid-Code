@@ -1,0 +1,40 @@
+{
+  "task_id": "B011",
+  "family": "pair",
+  "prompt": "Find integer midpoint of a time interval",
+  "examples": [
+    [
+      [
+        7,
+        3
+      ],
+      5
+    ],
+    [
+      [
+        2,
+        5
+      ],
+      3
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        5
+      ],
+      2
+    ],
+    [
+      [
+        12,
+        20
+      ],
+      16
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

@@ -1,0 +1,36 @@
+{
+  "task_id": "B042",
+  "family": "text",
+  "prompt": "Capitalize each word in a display label",
+  "examples": [
+    [
+      [
+        "red FOX"
+      ],
+      "Red Fox"
+    ],
+    [
+      [
+        "new york"
+      ],
+      "New York"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "abc"
+      ],
+      "Abc"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

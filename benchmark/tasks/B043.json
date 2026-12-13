@@ -1,0 +1,36 @@
+{
+  "task_id": "B043",
+  "family": "text",
+  "prompt": "Remove only a leading www prefix",
+  "examples": [
+    [
+      [
+        "www.site"
+      ],
+      "site"
+    ],
+    [
+      [
+        "a.www.site"
+      ],
+      "a.www.site"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "www.www.a"
+      ],
+      "www.a"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

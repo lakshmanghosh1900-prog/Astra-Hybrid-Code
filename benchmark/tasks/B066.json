@@ -1,0 +1,18 @@
+{
+  "task_id": "B066",
+  "family": "pair",
+  "prompt": "Refuse incomplete function header",
+  "examples": [
+    [
+      [
+        2,
+        3
+      ],
+      5
+    ]
+  ],
+  "checks": [],
+  "starter": "def solve(",
+  "refusal": "syntax",
+  "regression": null
+}

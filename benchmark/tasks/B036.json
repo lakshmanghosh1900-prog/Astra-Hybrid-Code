@@ -1,0 +1,36 @@
+{
+  "task_id": "B036",
+  "family": "text",
+  "prompt": "Trim outer whitespace while preserving internal spaces",
+  "examples": [
+    [
+      [
+        "  Hi  X "
+      ],
+      "Hi  X"
+    ],
+    [
+      [
+        " A "
+      ],
+      "A"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "   "
+      ],
+      ""
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

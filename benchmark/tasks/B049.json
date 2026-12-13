@@ -1,0 +1,36 @@
+{
+  "task_id": "B049",
+  "family": "text",
+  "prompt": "Remove hyphens from inventory codes",
+  "examples": [
+    [
+      [
+        "A-1-b"
+      ],
+      "A1b"
+    ],
+    [
+      [
+        "1-2"
+      ],
+      "12"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "---"
+      ],
+      ""
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

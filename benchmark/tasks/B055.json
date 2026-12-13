@@ -1,0 +1,36 @@
+{
+  "task_id": "B055",
+  "family": "text",
+  "prompt": "Read the first log line safely",
+  "examples": [
+    [
+      [
+        "a\nb"
+      ],
+      "a"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "foo\r\nbar"
+      ],
+      "foo"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

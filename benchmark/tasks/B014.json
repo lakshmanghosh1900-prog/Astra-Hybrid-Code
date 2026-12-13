@@ -1,0 +1,40 @@
+{
+  "task_id": "B014",
+  "family": "pair",
+  "prompt": "Apply a discount rounded down before subtraction",
+  "examples": [
+    [
+      [
+        250,
+        10
+      ],
+      225
+    ],
+    [
+      [
+        99,
+        3
+      ],
+      97
+    ]
+  ],
+  "checks": [
+    [
+      [
+        101,
+        50
+      ],
+      51
+    ],
+    [
+      [
+        5,
+        100
+      ],
+      0
+    ]
+  ],
+  "starter": "left - right",
+  "refusal": null,
+  "regression": null
+}

@@ -1,0 +1,40 @@
+{
+  "task_id": "B002",
+  "family": "pair",
+  "prompt": "Subtract refunded cents from the balance allowing overdraft",
+  "examples": [
+    [
+      [
+        7,
+        3
+      ],
+      4
+    ],
+    [
+      [
+        2,
+        5
+      ],
+      -3
+    ]
+  ],
+  "checks": [
+    [
+      [
+        0,
+        8
+      ],
+      -8
+    ],
+    [
+      [
+        4,
+        4
+      ],
+      0
+    ]
+  ],
+  "starter": "left + right",
+  "refusal": null,
+  "regression": null
+}

@@ -1,0 +1,18 @@
+{
+  "task_id": "B067",
+  "family": "pair",
+  "prompt": "Refuse broken return expression",
+  "examples": [
+    [
+      [
+        2,
+        3
+      ],
+      5
+    ]
+  ],
+  "checks": [],
+  "starter": "def solve():\n    return 1 +",
+  "refusal": "syntax",
+  "regression": null
+}

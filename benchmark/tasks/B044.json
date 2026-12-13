@@ -1,0 +1,36 @@
+{
+  "task_id": "B044",
+  "family": "text",
+  "prompt": "Drop a terminal CSV extension only",
+  "examples": [
+    [
+      [
+        "a.csv"
+      ],
+      "a"
+    ],
+    [
+      [
+        "a.csv.b"
+      ],
+      "a.csv.b"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "b.csv.csv"
+      ],
+      "b.csv"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

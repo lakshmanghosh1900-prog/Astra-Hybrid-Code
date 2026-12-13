@@ -1,0 +1,36 @@
+{
+  "task_id": "B039",
+  "family": "text",
+  "prompt": "Normalize a login with Unicode case folding and trimming",
+  "examples": [
+    [
+      [
+        " Stra\u00dfe "
+      ],
+      "strasse"
+    ],
+    [
+      [
+        " Hi"
+      ],
+      "hi"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        " SS "
+      ],
+      "ss"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}

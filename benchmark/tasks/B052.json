@@ -1,0 +1,36 @@
+{
+  "task_id": "B052",
+  "family": "text",
+  "prompt": "Remove all trailing slashes from base URL",
+  "examples": [
+    [
+      [
+        "a///"
+      ],
+      "a"
+    ],
+    [
+      [
+        "/a/"
+      ],
+      "/a"
+    ]
+  ],
+  "checks": [
+    [
+      [
+        "a/b"
+      ],
+      "a/b"
+    ],
+    [
+      [
+        ""
+      ],
+      ""
+    ]
+  ],
+  "starter": "text",
+  "refusal": null,
+  "regression": null
+}
