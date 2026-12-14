@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from astra_coder.auth import StaticPrincipalResolver, authenticated
 from astra_coder.execution_boundary import (
     NativeBypassDenied,
+    _guarded_system,
     execution_boundary,
     native_execution_boundary,
 )
@@ -324,6 +325,7 @@ def test_cleanup_with_expired_evidence_is_denied(
 
 
 def test_native_code_and_direct_subprocess_bypasses_are_denied() -> None:
+    original_system = os.system
     with execution_boundary():
         with pytest.raises(NativeBypassDenied):
             importlib.import_module("ctypes")
@@ -331,9 +333,11 @@ def test_native_code_and_direct_subprocess_bypasses_are_denied() -> None:
             subprocess.run(  # noqa: S603
                 [sys.executable, "-c", "print('bypass')"], check=False
             )
-        with pytest.raises(NativeBypassDenied):
-            os.system("exit 0")  # noqa: S605, S607
+        assert os.system is _guarded_system
+        with pytest.raises(NativeBypassDenied, match="os.system"):
+            _guarded_system("exit 0")
 
+    assert os.system is original_system
     assert importlib.import_module("ctypes") is not None
 
 
