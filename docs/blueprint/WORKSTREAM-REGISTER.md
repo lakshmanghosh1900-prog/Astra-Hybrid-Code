@@ -20,7 +20,7 @@ Source: [ASTRA-CODER-V2.0-CONSOLIDATED.md](ASTRA-CODER-V2.0-CONSOLIDATED.md). Us
 | W8 | PARTIAL | Verified crash and timeout rollback, operator recovery checks, journal integrity, workspace drift rejection and cooperative kill-switch interruption. Corrupt or legacy unsealed journals require operator review. Independent closure evidence remains pending. |
 | W6 | Runtime checks verified, independent closure pending | The worker reserves task and daily submitter budgets before each provider attempt, including retries. Unconfirmed attempts retain their reservation. Dependency-aware context and prefix caches rehash declared files, routing policy and manifest on access. Free-only routing and tenant isolation are covered in test_optimization.py and test_stage13_cli_api.py. |
 | W4 | PARTIAL | Verified benchmark JSONL and Stage 10 audit records for provenance, step latency, terminal outcome, usage and repairs divided by attempts. Runtime repair usage requires a configured meter. Compare exported records with a separately retained digest using Trajectory.read_verified. Independent closure evidence remains pending. |
-| W1 | PARTIAL | Validate repository dependency graph completeness. |
+| W1 | PARTIAL | Tested incremental Python import and symbol indexing, transitive test selection, cycle handling and repository boundaries. Use the pre-change snapshot for deletions. Dynamic imports remain outside static analysis. |
 | W5 | PARTIAL | Verify project isolation in memory and context retrieval. |
 | W9 | PROPOSED / PLANNED | No generation or release authority follows from planning. |
 
