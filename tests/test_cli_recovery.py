@@ -7,9 +7,68 @@ import pytest
 from typer.testing import CliRunner
 
 from astra_coder import cli
+from astra_coder.apply_journal import ApplyCoordinator
 from astra_coder.config import load_settings
-from astra_coder.persistence import AuditLog, StateStore
+from astra_coder.persistence import ApplyJournalRecord, AuditLog, PersistenceError, StateStore
 from astra_coder.runtime import Task, TaskState
+from astra_coder.tools import WritePatchInput
+
+
+@pytest.mark.parametrize(
+    "scenario", ["crash", "timeout", "corrupt", "unauthorized", "kill", "drift"]
+)
+def test_interrupted_apply(
+    durable_store: StateStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
+) -> None:
+    task = Task(prompt="edit", repo_path=str(tmp_path), state=TaskState.CONTEXT_BUILT)
+    durable_store.save_task(task)
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.write_text("old")
+    control = StateStore(f"sqlite:///{tmp_path / 'state.db'}")
+
+    def interrupt(phase: str) -> None:
+        if phase != "replaced":
+            return
+        assert first.read_text() == "new" and not second.exists()
+        if scenario == "kill":
+            control.set_kill_switch(True)
+            return
+        if scenario == "timeout":
+            raise TimeoutError
+        raise SystemExit(91)
+
+    error = {"kill": PersistenceError, "timeout": TimeoutError}.get(scenario, SystemExit)
+    with pytest.raises(error):
+        ApplyCoordinator(durable_store, "standalone", interrupt).apply(
+            task,
+            tmp_path,
+            [WritePatchInput(path=name, content="new") for name in ("first", "second")],
+            expected_generation=0,
+        )
+    if scenario == "corrupt":
+        with control.sessions.begin() as session:
+            journal = session.get(ApplyJournalRecord, str(task.id))
+            assert journal is not None
+            journal.entries = journal.entries[:1]
+    if scenario == "drift":
+        second.write_text("operator change")
+    if scenario == "unauthorized":
+        monkeypatch.setenv("ASTRA_AUTHORIZATION", "Bearer developer")
+    if scenario in {"corrupt", "unauthorized", "drift"}:
+        result = CliRunner().invoke(cli.app, ["recover", "--confirm-stopped"])
+        assert result.exit_code != 0
+        assert first.read_text() == "new"
+        assert control.get_task(task.id).state is TaskState.EDITING
+        with control.sessions() as session:
+            assert session.get(ApplyJournalRecord, str(task.id)) is not None
+        return
+    if scenario == "crash":
+        assert CliRunner().invoke(cli.app, ["recover", "--confirm-stopped"]).exit_code == 0
+    assert first.read_text() == "old" and not second.exists()
+    assert not list(tmp_path.glob(".astra-*.tmp"))
+    assert control.get_task(task.id).state is TaskState.CONTEXT_BUILT
+    assert control.get_kill_switch() is (scenario == "kill")
+    assert [event.action for event in AuditLog(control).events(str(task.id))] == ["apply_rollback"]
 
 
 @pytest.fixture()

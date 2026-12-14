@@ -75,8 +75,13 @@ class AtomicApplyCoordinator:
         verified = self._principal(credential, actor)
         if not confirm_stopped or verified.role not in {Role.ADMIN, Role.OPERATOR}:
             raise PermissionError("recovery requires stopped executor and operator authority")
-        with self.store.sessions() as session:
+        with self.store.sessions.begin() as session:
+            self.store.lock_writer()
             journal = session.get(ApplyJournalRecord, task_id)
-            if journal is None or self.store.generation(task_id) != generation:
+            if (
+                journal is None
+                or journal.owner != "standalone"
+                or self.store.generation(task_id) != generation
+            ):
                 raise PermissionError("stale recovery generation")
-        ApplyCoordinator(self.store, "standalone").recover(task_id)
+            ApplyCoordinator(self.store, "standalone").recover(task_id)

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import stat
 from collections.abc import Callable, Sequence
@@ -17,7 +18,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from .persistence import ApplyJournalRecord, PersistenceError, StateStore
+from .persistence import ApplyJournalRecord, AuditLog, PersistenceError, StateStore
 from .runtime import TERMINAL_STATES, Task, TaskState
 from .tools import PathGuard, WritePatchInput
 
@@ -62,6 +63,29 @@ class ApplyCoordinator:
             os.fsync(stream.fileno())
         path.chmod(mode)
 
+    def _checksum(self, journal: ApplyJournalRecord) -> str:
+        snapshot = dict(journal.snapshot)
+        snapshot.pop("journal_sha256", None)
+        payload = [
+            journal.task_id,
+            journal.owner,
+            journal.root,
+            journal.entries,
+            snapshot,
+            journal.committed,
+            self.store.generation(journal.task_id),
+        ]
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+    def _seal(self, journal: ApplyJournalRecord) -> None:
+        journal.snapshot = {**journal.snapshot, "journal_sha256": self._checksum(journal)}
+
+    def _validate(self, journal: ApplyJournalRecord) -> Task:
+        snapshot = dict(journal.snapshot)
+        if snapshot.pop("journal_sha256", None) != self._checksum(journal):
+            raise PersistenceError("invalid apply journal checksum or generation")
+        return Task.model_validate(snapshot)
+
     def apply(
         self, task: Task, root: Path, writes: Sequence[WritePatchInput], *, expected_generation: int
     ) -> None:
@@ -72,6 +96,8 @@ class ApplyCoordinator:
             raise PersistenceError("apply requires a bounded nonempty write set")
         with self.store.sessions.begin() as session:
             self.store.lock_writer()
+            if self.store.get_kill_switch():
+                raise PersistenceError("apply interrupted by kill switch")
             durable = self.store.get_task(task.id)
             if durable is None or durable.state in TERMINAL_STATES:
                 raise PersistenceError("apply requires a live durable task")
@@ -119,6 +145,7 @@ class ApplyCoordinator:
                 entries.append(
                     {
                         "path": path.relative_to(guard.root).as_posix(),
+                        "candidate": hashlib.sha256(write.content.encode()).hexdigest(),
                         "temporary": f".astra-{uuid4().hex}.tmp",
                         "original": base64.b64encode(original).decode()
                         if original is not None
@@ -128,23 +155,21 @@ class ApplyCoordinator:
                         else 0o600,
                     }
                 )
-            session.add(
-                ApplyJournalRecord(
-                    task_id=str(task.id),
-                    owner=self.owner,
-                    root=str(guard.root),
-                    entries=entries,
-                    snapshot=durable.model_dump(mode="json"),
-                    committed=False,
-                )
+            journal = ApplyJournalRecord(
+                task_id=str(task.id),
+                owner=self.owner,
+                root=str(guard.root),
+                entries=entries,
+                snapshot=durable.model_dump(mode="json"),
+                committed=False,
             )
+            self._seal(journal)
+            session.add(journal)
             durable.state = TaskState.EDITING
             self.store.save_task(durable)
         try:
             self.checkpoint("prepared")
-            with self.store.sessions.begin():
-                self.store.lock_writer()
-                self._replace(task, guard, entries, writes)
+            self._replace(task, guard, entries, writes)
             self.checkpoint("committed")
             self.recover(task.id)
         except Exception:
@@ -158,43 +183,57 @@ class ApplyCoordinator:
         entries: list[dict[str, object]],
         writes: Sequence[WritePatchInput],
     ) -> None:
-        if self.store.get_execution_request(task.id) is not None:
-            self.store.require_execution_lease(task.id, self.owner, self.fencing_token)
-        try:
-            self.checkpoint("intent")
-            for entry, write in zip(entries, writes, strict=True):
-                if self.store.get_execution_request(task.id) is not None:
-                    self.store.require_execution_lease(task.id, self.owner, self.fencing_token)
+        def check() -> ApplyJournalRecord:
+            self.store.lock_writer()
+            if self.store.get_kill_switch():
+                raise PersistenceError("apply interrupted by kill switch")
+            if self.store.get_execution_request(task.id) is not None:
+                self.store.require_execution_lease(task.id, self.owner, self.fencing_token)
+            with self.store.sessions() as session:
+                journal = session.get(ApplyJournalRecord, str(task.id))
+                durable = self.store.get_task(task.id)
+                if (
+                    journal is None
+                    or journal.owner != self.owner
+                    or journal.committed
+                    or journal.entries != entries
+                    or durable is None
+                    or durable.state is not TaskState.EDITING
+                ):
+                    raise PersistenceError("apply durable state changed before commit")
+                self._validate(journal)
+                return journal
+
+        self.checkpoint("intent")
+        for entry, write in zip(entries, writes, strict=True):
+            with self.store.sessions.begin():
+                check()
                 target = guard.resolve(str(entry["path"]), allow_missing=True)
                 temporary = target.parent / str(entry["temporary"])
                 self._write(temporary, write.content.encode(), int(str(entry["mode"])))
                 self._sync_directory(target.parent)
                 if self.store.get_execution_request(task.id) is not None:
                     self.store.require_execution_lease(task.id, self.owner, self.fencing_token)
-            self.checkpoint("staged")
-            for entry in entries:
+        self.checkpoint("staged")
+        for entry in entries:
+            with self.store.sessions.begin():
+                check()
                 target = guard.resolve(str(entry["path"]), allow_missing=True)
                 if self.store.get_execution_request(task.id) is not None:
                     self.store.require_execution_lease(task.id, self.owner, self.fencing_token)
                 os.replace(target.parent / str(entry["temporary"]), target)
                 self._sync_directory(target.parent)
-                self.checkpoint("replaced")
-                if self.store.get_execution_request(task.id) is not None:
-                    self.store.require_execution_lease(task.id, self.owner, self.fencing_token)
-            self.checkpoint("before_commit")
-            with self.store.sessions.begin() as session:
-                if self.store.get_execution_request(task.id) is not None:
-                    self.store.require_execution_lease(task.id, self.owner, self.fencing_token)
-                journal = session.get(ApplyJournalRecord, str(task.id))
-                durable = self.store.get_task(task.id)
-                if journal is None or durable is None or durable.state is not TaskState.EDITING:
-                    raise PersistenceError("apply durable state changed before commit")
-                durable.state = TaskState.OBSERVING
-                self.store.save_task(durable)
-                journal.committed = True
-        except Exception:
-            self.recover(task.id)
-            raise
+            self.checkpoint("replaced")
+        self.checkpoint("before_commit")
+        with self.store.sessions.begin():
+            journal = check()
+            durable = self.store.get_task(task.id)
+            if durable is None:
+                raise PersistenceError("missing apply task")
+            durable.state = TaskState.OBSERVING
+            self.store.save_task(durable)
+            journal.committed = True
+            self._seal(journal)
 
     def recover(self, task_id: object | None = None, *, reclaim: bool = False) -> None:
         with self.store.sessions.begin() as session:
@@ -213,11 +252,28 @@ class ApplyCoordinator:
                         self.owner,
                         self.fencing_token,
                     )
+                snapshot = self._validate(journal)
                 guard = PathGuard(journal.root)
                 if not journal.committed:
                     current = self.store.get_task(journal.task_id)
-                    if current is not None and current.state in TERMINAL_STATES:
-                        raise PersistenceError("uncommitted journal conflicts with terminal task")
+                    if current is None or current.state is not TaskState.EDITING:
+                        raise PersistenceError("uncommitted journal conflicts with durable task")
+                    # Validate the entire undo inventory before touching the first file.
+                    for entry in journal.entries:
+                        target = guard.resolve(entry["path"], allow_missing=True)
+                        content = target.read_bytes() if target.exists() else None
+                        original = (
+                            base64.b64decode(entry["original"], validate=True)
+                            if entry["original"] is not None
+                            else None
+                        )
+                        if content != original and (
+                            content is None
+                            or hashlib.sha256(content).hexdigest() != entry["candidate"]
+                        ):
+                            raise PersistenceError(
+                                "unexpected workspace content requires operator review"
+                            )
                     for entry in journal.entries:
                         if request is not None and not reclaim:
                             self.store.require_execution_lease(
@@ -246,7 +302,13 @@ class ApplyCoordinator:
                             )
                             os.replace(temporary, target)
                         self._sync_directory(target.parent)
-                    if current is not None and current.state not in TERMINAL_STATES:
-                        self.store.save_task(Task.model_validate(journal.snapshot))
+                    self.store.save_task(snapshot)
+                    AuditLog(self.store).append(
+                        self.owner,
+                        "apply_rollback",
+                        journal.task_id,
+                        "rolled_back",
+                        {"kill_switch": self.store.get_kill_switch()},
+                    )
                 # A committed journal is a cleanup-only record, never an undo request.
                 session.delete(journal)

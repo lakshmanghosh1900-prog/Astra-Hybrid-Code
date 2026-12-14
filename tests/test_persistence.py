@@ -13,6 +13,25 @@ def store() -> StateStore:
     return StateStore("sqlite:///:memory:")
 
 
+def test_worker_kill_before_finalization(tmp_path: Path) -> None:
+    url = f"sqlite:///{tmp_path / 'worker.db'}"
+    state = StateStore(url)
+    task = Task(prompt="work", repo_path=str(tmp_path), state=TaskState.CONTEXT_BUILT)
+    state.save_task(task)
+    state.enqueue_execution(task.id, "developer")
+    claim = state.claim_next_execution("worker")
+    assert claim is not None
+    task.state = TaskState.SUCCEEDED
+    StateStore(url).set_kill_switch(True)
+    result = state.finalize_execution(
+        task, "worker", {"task": task.model_dump(mode="json")}, fencing_token=claim.fencing_token
+    )
+    reopened = StateStore(url)
+    assert result.state is TaskState.FAILED
+    assert reopened.get_execution_request(task.id).status == "failed"
+    assert reopened.get_execution_result(task.id)["task"] == result.model_dump(mode="json")
+
+
 def test_reader_sees_committed_task_during_exclusive_write(tmp_path: Path) -> None:
     state = StateStore(f"sqlite:///{tmp_path / 'state.db'}")
     task = Task(prompt="committed", repo_path="/repo")

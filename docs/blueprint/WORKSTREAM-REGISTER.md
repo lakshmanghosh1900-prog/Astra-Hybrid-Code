@@ -17,7 +17,7 @@ Source: [ASTRA-CODER-V2.0-CONSOLIDATED.md](ASTRA-CODER-V2.0-CONSOLIDATED.md). Us
 | W7 | PARTIAL | Preserve closed baseline reconciliation. Remote preservation remains open. |
 | W2 | PARTIAL | Reconcile runtime, persistence, resource, and cost controls against execution evidence. |
 | W3 | PARTIAL | W3-G01 through W3-G05 cover independent review, gate completeness and receipt integrity. W3-G06 through W3-G10 add configured PRD traceability, stale evidence rejection, shared reporting, regression checks and stage documentation. See stages 09 and 10. Broader V2-G01 adoption remains subject to approval. |
-| W8 | PARTIAL | Demonstrate transactional rollback and consistent recovery. |
+| W8 | PARTIAL | Verified crash and timeout rollback, operator recovery checks, journal integrity, workspace drift rejection and cooperative kill-switch interruption. Corrupt or legacy unsealed journals require operator review. Independent closure evidence remains pending. |
 | W6 | PARTIAL | Retain existing scope pending evidence review. |
 | W4 | PARTIAL | Require a documented gap before extending existing contracts. |
 | W1 | PARTIAL | Validate repository dependency graph completeness. |

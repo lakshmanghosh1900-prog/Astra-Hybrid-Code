@@ -674,6 +674,15 @@ class StateStore:
         with self.sessions.begin() as session:
             self.lock_writer()
             self.require_execution_lease(task.id, worker_id, fencing_token)
+            if session.get(ApplyJournalRecord, str(task.id)) is not None:
+                raise PersistenceError("unresolved journal requires recovery before finalization")
+            if self.get_kill_switch() and task.state is TaskState.SUCCEEDED:
+                task = task.model_copy(
+                    update={
+                        "state": TaskState.FAILED,
+                        "failure_reason": "worker interrupted by kill switch",
+                    }
+                )
             existing = session.get(TaskRecord, str(task.id))
             previous = TaskState(existing.state) if existing is not None else None
             request = session.scalars(
