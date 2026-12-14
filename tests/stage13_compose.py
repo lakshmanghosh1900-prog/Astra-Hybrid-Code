@@ -152,6 +152,18 @@ def run_compose(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             return result.stdout
 
         try:
+            config = json.loads(compose("config", "--format", "json"))
+            for name, service in config["services"].items():
+                assert service["read_only"], name
+                assert "ALL" in service["cap_drop"], name
+                assert "no-new-privileges:true" in service["security_opt"], name
+                assert 0 < float(service["cpus"]) <= 1, name
+                assert 0 < int(service["mem_limit"]) <= 1024**3, name
+                assert 0 < service["pids_limit"] <= 256, name
+                if name in {"api-data-init", "workspace-seed"}:
+                    assert service["network_mode"] == "none", name
+                for port in service.get("ports", []):
+                    assert port["host_ip"] == "127.0.0.1", name
             compose("build", "api", "worker")
             compose("up", "-d", "--no-build", "--pull", "never", "api", "worker")
             print(compose("exec", "-T", "api", "python", "/app/tests/stage13_probe.py"))

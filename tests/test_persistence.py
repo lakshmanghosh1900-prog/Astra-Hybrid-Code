@@ -13,6 +13,23 @@ def store() -> StateStore:
     return StateStore("sqlite:///:memory:")
 
 
+def test_reader_sees_committed_task_during_exclusive_write(tmp_path: Path) -> None:
+    state = StateStore(f"sqlite:///{tmp_path / 'state.db'}")
+    task = Task(prompt="committed", repo_path="/repo")
+    state.save_task(task)
+    try:
+        with state.engine.connect() as writer:
+            writer.exec_driver_sql("BEGIN EXCLUSIVE")
+            writer.exec_driver_sql("UPDATE tasks SET prompt = 'pending'")
+            loaded = state.get_task(task.id)
+            assert loaded is not None and loaded.prompt == "committed"
+            writer.commit()
+        loaded = state.get_task(task.id)
+        assert loaded is not None and loaded.prompt == "pending"
+    finally:
+        state.engine.dispose()
+
+
 def test_task_state_persists_and_reads_back() -> None:
     state = store()
     task = Task(prompt="persist", repo_path="/repo")

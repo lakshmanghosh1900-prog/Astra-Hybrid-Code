@@ -1,5 +1,8 @@
 services:
   api:
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 256
     image: astracoder-api:local
     build:
       context: .
@@ -32,6 +35,10 @@ services:
       - ALL
 
   api-data-init:
+    cpus: 1.0
+    mem_limit: 128m
+    pids_limit: 256
+    network_mode: none
     image: astracoder-api:local
     volumes:
       - astra-data:/data
@@ -48,6 +55,10 @@ services:
       - CHOWN
 
   workspace-seed:
+    cpus: 1.0
+    mem_limit: 512m
+    pids_limit: 256
+    network_mode: none
     profiles: ["worker"]
     image: astracoder-api:local
     depends_on:
@@ -64,6 +75,9 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   worker:
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 256
     profiles: ["worker"]
     image: astracoder-worker:local
     build:
@@ -95,6 +109,9 @@ services:
     stop_grace_period: 130s
 
   dashboard:
+    cpus: 1.0
+    mem_limit: 1g
+    pids_limit: 256
     image: astracoder-dashboard:local
     build:
       context: ./dashboard
