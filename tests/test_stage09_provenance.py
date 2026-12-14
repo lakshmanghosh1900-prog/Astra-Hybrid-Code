@@ -8,6 +8,13 @@ from astra_coder.role_review import IndependentReviewer
 from astra_coder.role_signing import SignedCode, SignedPlan
 
 
+def test_same_signing_key_denied():
+    key = Ed25519PrivateKey.generate()
+    plan = SignedPlan.sign(json.dumps({"replacement": "answer = 42"}), key)
+    code = SignedCode.sign("answer = 42", plan, key)
+    assert not IndependentReviewer(key.public_key(), key.public_key()).verify(plan, code)
+
+
 @pytest.mark.parametrize("tamper", ["none", "plan", "code", "reference", "key"])
 def test_independent_signed_review(tamper, monkeypatch):
     architect = Ed25519PrivateKey.generate()

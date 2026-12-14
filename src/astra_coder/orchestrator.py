@@ -149,8 +149,10 @@ class TaskOrchestrator:
                     )
                 TaskStateMachine.transition(task, TaskState.EDITING)
             TaskStateMachine.transition(task, TaskState.REVIEWING)
+            self.verifier.require_success(summary)
             review = self.reviewer.review(
                 VerificationEvidence(
+                    summary=summary,
                     required_gates_run=True,
                     all_gates_passed=summary.passed,
                     diff_within_workspace=True,

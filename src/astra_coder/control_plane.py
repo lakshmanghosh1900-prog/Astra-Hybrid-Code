@@ -256,6 +256,11 @@ class Stage13ControlPlane:
     ) -> ReaGateResult:
         if not repo_root.is_dir():
             raise ControlPlaneError("REA repository root is unavailable")
+        if (
+            approver_id is not None
+            and actor.actor_id.strip().casefold() == approver_id.strip().casefold()
+        ):
+            raise ControlPlaneError("independent authority required")
         result = enforce_rea_gate(
             repo_root=repo_root,
             actor_id=actor.actor_id,

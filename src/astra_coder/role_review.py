@@ -19,6 +19,9 @@ class IndependentReviewer:
         self.editor_key = editor_key
 
     def verify(self, plan: SignedPlan, code: SignedCode) -> bool:
+        if self.architect_key.public_bytes_raw() == self.editor_key.public_bytes_raw():
+            return False
+
         def public(key: Ed25519PublicKey) -> str:
             return key.public_bytes(
                 serialization.Encoding.Raw, serialization.PublicFormat.Raw

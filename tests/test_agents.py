@@ -75,7 +75,7 @@ def test_independent_reviewer_rejects_missing_or_failed_evidence() -> None:
             evidence_hash="abc",
         )
     )
-    assert passed.accepted
+    assert not passed.accepted
 
 
 def test_repair_is_reproduce_first_and_bounded() -> None:

@@ -184,6 +184,12 @@ def test_rea_gate_blocks_without_valid_signature_and_allows_with_valid_signature
     assert allowed.blocking_reasons == []
 
 
+def test_missing_receipt_rejected():
+    from astra_coder.rea.receipt import verify_execution_receipt
+
+    assert not verify_execution_receipt({}, "0" * 64)
+
+
 def test_receipt_and_audit_log_conform_to_schemas(tmp_path: Path) -> None:
     jsonschema_mod = pytest.importorskip("jsonschema")
     validator_cls = jsonschema_mod.Draft202012Validator

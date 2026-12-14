@@ -156,7 +156,11 @@ def verify_execution_receipt(
 ) -> bool:
     if type(previous_sequence) is not int or previous_sequence < 0:
         return False
-    if not _EVENT_SHA_RE.fullmatch(expected_digest):
+    if (
+        not isinstance(receipt, Mapping)
+        or not isinstance(expected_digest, str)
+        or not _EVENT_SHA_RE.fullmatch(expected_digest)
+    ):
         return False
     sequence = receipt.get("monotonic_sequence")
     if type(sequence) is not int or sequence != previous_sequence + 1:
@@ -189,13 +193,28 @@ def verify_execution_receipt(
             expires_at_utc=handle["expires_at_utc"],
             handle_id=handle["handle_id"],
         )
-        if rebuilt != receipt:
+        if execution_receipt_digest(rebuilt) != execution_receipt_digest(receipt):
+            return False
+        if not schema_valid(receipt, "execution-receipt"):
             return False
         encoded = json.dumps(receipt, sort_keys=True, allow_nan=False)
         if SecretRedactor().contains_secret(encoded):
             return False
         return hmac.compare_digest(execution_receipt_digest(receipt), expected_digest)
     except (TypeError, ValueError, KeyError):
+        return False
+
+
+def schema_valid(
+    document: Mapping[str, Any], name: Literal["execution-receipt", "rea-input-manifest"]
+) -> bool:
+    from jsonschema import Draft202012Validator, FormatChecker  # type: ignore[import-untyped]
+
+    path = Path(__file__).resolve().parents[3] / "docs" / "schemas" / f"{name}.schema.json"
+    try:
+        schema = json.loads(path.read_bytes())
+        return bool(Draft202012Validator(schema, format_checker=FormatChecker()).is_valid(document))
+    except (OSError, ValueError, TypeError):
         return False
 
 

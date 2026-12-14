@@ -18,6 +18,7 @@ from .tools import (
     ToolResult,
     WritePatchInput,
 )
+from .verification import VerificationSummary
 
 
 class AgentRole(StrEnum):
@@ -79,6 +80,7 @@ class EditorResult(BaseModel):
 
 
 class VerificationEvidence(BaseModel):
+    summary: VerificationSummary | None = None
     model_config = ConfigDict(frozen=True)
 
     required_gates_run: bool
@@ -163,7 +165,11 @@ class IndependentReviewerAgent:
             )
         if not evidence.diff_within_workspace:
             return ReviewResult(accepted=False, reason="diff escaped the approved workspace")
-        if not evidence.evidence_hash:
+        if (
+            not evidence.summary
+            or not evidence.summary.passed
+            or evidence.summary.evidence_hash != evidence.evidence_hash
+        ):
             return ReviewResult(accepted=False, reason="evidence hash is missing")
         return ReviewResult(accepted=True, reason="independent evidence is complete")
 

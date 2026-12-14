@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections.abc import Sequence
@@ -76,7 +77,20 @@ class VerificationSummary(BaseModel):
             bool(required)
             and len(self.gates) == len(required) == len(self.required_gates)
             and {gate.name for gate in self.gates} == required
-            and all(gate.status is GateStatus.PASSED for gate in self.gates)
+            and all(
+                g.status is GateStatus.PASSED
+                and g.exit_code == 0
+                and bool(g.argv)
+                and g.evidence_hash
+                == VerificationEngine._hash(
+                    g.model_dump(
+                        mode="json", exclude={"duration_seconds", "findings", "evidence_hash"}
+                    )
+                )
+                for g in self.gates
+            )
+            and self.evidence_hash
+            == VerificationEngine._hash([g.evidence_hash for g in self.gates])
         )
 
     @property
@@ -108,6 +122,7 @@ class SubprocessVerificationRunner:
             return ProcessResult(
                 exit_code=completed.returncode,
                 timed_out=completed.timed_out,
+                unavailable=completed.truncated and not completed.timed_out,
                 stderr="verification timed out" if completed.timed_out else "output limit exceeded",
             )
         return ProcessResult(
@@ -137,7 +152,9 @@ class VerificationEngine:
         self, runner: VerificationRunner | None = None, gates: tuple[GateSpec, ...] | None = None
     ) -> None:
         self.runner = runner or UnavailableRunner()
-        self.gates = gates or default_gates()
+        self.gates = default_gates() if gates is None else gates
+        if not self.gates:
+            raise ValueError("empty verification profile")
 
     def run(self, workspace: str | Path) -> VerificationSummary:
         root = Path(workspace).resolve()
@@ -149,6 +166,18 @@ class VerificationEngine:
             process = self.runner.run(spec.argv, root, spec.timeout_seconds)
             duration = max(0.0, time.monotonic() - started)
             status = self._status(process)
+            if len(process.stdout) > 100_000 or len(process.stderr) > 100_000:
+                status = GateStatus.FAILED
+            if (
+                spec.name is GateName.TESTS
+                and status is GateStatus.PASSED
+                and re.search(
+                    r"\b[1-9]\d*\s+(?:skipped|deselected|xfailed)\b|no tests ran",
+                    process.stdout + "\n" + process.stderr,
+                    re.I,
+                )
+            ):
+                status = GateStatus.FAILED
             findings = self._findings(process)
             evidence_hash = self._hash(
                 {
@@ -173,7 +202,7 @@ class VerificationEngine:
                     evidence_hash=evidence_hash,
                 )
             )
-        overall = self._hash([result.model_dump(mode="json") for result in results])
+        overall = self._hash([result.evidence_hash for result in results])
         summary = VerificationSummary(
             workspace=str(root),
             gates=tuple(results),
@@ -195,7 +224,11 @@ class VerificationEngine:
         return summary
 
     def require_success(self, summary: VerificationSummary) -> None:
-        if set(summary.required_gates) != {spec.name for spec in self.gates}:
+        if len(summary.gates) != len(summary.required_gates):
+            raise VerificationIncomplete("incomplete gate results")
+        if tuple((g.name, g.argv) for g in summary.gates) != tuple(
+            (s.name, s.argv) for s in self.gates
+        ):
             raise VerificationIncomplete("verification profile does not match required gates")
         if not summary.passed:
             detail = ", ".join(

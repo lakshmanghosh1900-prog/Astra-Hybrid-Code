@@ -119,7 +119,19 @@ class RoleWorkflow:
         repair: Callable[[Plan, str], str],
     ) -> str:
         plan.validate()
-        if id(editor) == id(reviewer) or id(repair) == id(reviewer):
+        if not self.approver.strip() or self.approver.strip().casefold() in {
+            "stage09-editor",
+            "stage09-reviewer",
+            "stage09-repair",
+        }:
+            raise PermissionError("independent authority required")
+        owner = getattr(reviewer, "__self__", reviewer)
+        verifier = getattr(tests, "__self__", tests)
+        if any(
+            getattr(fn, "__self__", fn) is actor
+            for fn in (editor, repair)
+            for actor in (owner, verifier)
+        ):
             raise PermissionError("independent reviewer transport required")
         target = contained(self.root, plan.target)
         original = target.read_bytes()
@@ -138,6 +150,8 @@ class RoleWorkflow:
                 reviewed = reviewer(plan, code)
             provenance = SignedCode.sign(code, signed_plan, editor_key)
             reviewed = independent.verify(signed_plan, provenance) and reviewed
+            if code != plan.replacement:
+                reviewed = False
             tested = tests(code)
             if reviewed is True and tested is True:
                 self._transition("reviewer", "apply", code)

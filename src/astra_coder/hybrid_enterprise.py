@@ -225,7 +225,7 @@ class HybridEnterpriseRunner:
                     raise PermissionError("target changed")
                 applied = True  # replace may succeed then raise during directory fsync
                 self.durability.replace(target, updated)
-                if not self.sandbox.verify(self.root, commands):
+                if self.sandbox.verify(self.root, commands) is not True:
                     raise PermissionError("sandbox verification failed")
                 if self.recovery.policy != policy or not self.recovery.preflight(
                     self.journal.scope

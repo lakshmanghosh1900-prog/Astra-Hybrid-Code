@@ -24,6 +24,13 @@ def test_editor_cannot_approve(tmp_path):
     assert workflow.state == "architect"
 
 
+def test_builder_cannot_verify(tmp_path):
+    workflow = RoleWorkflow(tmp_path / "repo", tmp_path / "audit.json", "human")
+    plan = Plan("src/example.py", hashlib.sha256(b"old").hexdigest(), "new")
+    with pytest.raises(PermissionError, match="independent"):
+        workflow.run(plan, editor=str, tests=str, reviewer=lambda *_: True, repair=lambda *_: "new")
+
+
 def test_retry_bound(tmp_path):
     with pytest.raises(ValueError):
         RoleWorkflow(tmp_path / "repo", tmp_path / "audit.jsonl", "human", 4)

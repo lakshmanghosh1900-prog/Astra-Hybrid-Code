@@ -143,7 +143,10 @@ class ApprovalVerifier:
         import os
 
         require_authenticated(executor)
-        if executor.role != "executor" or executor.actor_id == envelope.approver_id:
+        if (
+            executor.role != "executor"
+            or executor.actor_id.strip().casefold() == envelope.approver_id.casefold()
+        ):
             raise PermissionError("independent authenticated executor required")
         paths = [
             configured_file(os.environ[name])

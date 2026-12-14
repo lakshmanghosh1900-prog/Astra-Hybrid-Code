@@ -12,7 +12,13 @@ from pathlib import Path
 
 from .hybrid_skill import contained
 from .rea.enforcement import require_stage05b_execution
-from .rea.receipt import append_audit_event
+from .rea.receipt import (
+    append_audit_event,
+    build_execution_receipt,
+    execution_receipt_digest,
+    schema_valid,
+    verify_execution_receipt,
+)
 from .role_capabilities import role_context
 from .role_workflow import Plan
 from .verification import GateSpec, SubprocessVerificationRunner, VerificationEngine
@@ -98,6 +104,19 @@ class ClosedLoopVerification:
     ) -> AttemptEvidence:
         plan.validate()
         self._gate("reviewer")
+        manifest_path = self.root / "rea-input-manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        if (
+            not schema_valid(manifest, "rea-input-manifest")
+            or manifest["artifact_status"] != "COMPLETE"
+        ):
+            raise PermissionError("invalid REA input manifest")
+        manifest_hash = execution_receipt_digest(manifest)
+        if not self.approver.strip() or self.approver.strip().casefold() in {
+            "stage10-editor",
+            "stage10-reviewer",
+        }:
+            raise PermissionError("independent authority required")
         with tempfile.TemporaryDirectory(prefix="astra-stage10-") as directory:
             workspace = Path(directory)
             for name, content in fixtures.items():
@@ -109,15 +128,48 @@ class ClosedLoopVerification:
             target = contained(workspace, plan.target)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(code, encoding="utf-8")
-            before = {
-                p: p.read_bytes() for p in workspace.rglob("*") if p.is_file() and p != target
-            }
+            before = {p: p.read_bytes() for p in workspace.rglob("*") if p.is_file()}
             summary = VerificationEngine(SubprocessVerificationRunner(), self.gates).run(workspace)
-            unchanged = all(p.exists() and p.read_bytes() == b for p, b in before.items())
-            output = json.dumps([g.model_dump(mode="json") for g in summary.gates], sort_keys=True)
+            unchanged = all(
+                not p.is_symlink() and p.is_file() and p.read_bytes() == b
+                for p, b in before.items()
+            )
+            binding = {
+                "rea_manifest": manifest_hash,
+                "manifest": VerificationEngine._hash(
+                    [
+                        asdict(plan),
+                        dict(fixtures),
+                        [g.model_dump(mode="json") for g in self.gates],
+                    ]
+                ),
+                "candidate": hashlib.sha256(code.encode()).hexdigest(),
+                "execution": summary.evidence_hash,
+                "verified": summary.passed and unchanged,
+                "approval": "pending",
+                "gates": [
+                    g.model_dump(mode="json", exclude={"duration_seconds"}) for g in summary.gates
+                ],
+            }
             passed = summary.passed and unchanged
-            if not unchanged:
-                output += "\ntrusted test fixture modified"
+            anchor = execution_receipt_digest(binding)
+            candidate = hashlib.sha256(code.encode()).hexdigest()
+            receipt = build_execution_receipt(
+                receipt_id=anchor,
+                receipt_kind="AUDIT_ONLY",
+                license_reference=manifest_hash,
+                resolution_status="RESOLVED",
+                resolved_target=plan.target,
+                digest_status="VERIFIED" if unchanged else "MISMATCH",
+                actual_sha256=candidate if unchanged else None,
+                expected_sha256=candidate,
+                decision="ESCALATE",
+                authority=self.approver,
+                anchor_ref=anchor,
+                signed=False,
+                key_id=None,
+            )
+            output = json.dumps({"binding": binding, "receipt": receipt}, sort_keys=True)
         evidence = AttemptEvidence(
             self._operation, attempt, hashlib.sha256(code.encode()).hexdigest(), output, passed, ""
         )
@@ -143,6 +195,18 @@ class ClosedLoopVerification:
         for attempt in range(self.repairs + 1):
             evidence = self.verify(plan, code, snapshot, attempt)
             self.authenticate(evidence, code, attempt)
+            record = json.loads(evidence.output)
+            receipt = record["receipt"]
+            binding = record["binding"]
+            current = json.loads((self.root / "rea-input-manifest.json").read_bytes())
+            if (
+                not verify_execution_receipt(receipt, execution_receipt_digest(receipt))
+                or receipt["anchor_record"]["anchor_ref"] != execution_receipt_digest(binding)
+                or binding["rea_manifest"] != execution_receipt_digest(current)
+                or binding["candidate"] != evidence.code_sha256
+                or binding["verified"] is not evidence.passed
+            ):
+                raise PermissionError("invalid verification receipt")
             if evidence.passed:
                 return code
             if attempt == self.repairs:
