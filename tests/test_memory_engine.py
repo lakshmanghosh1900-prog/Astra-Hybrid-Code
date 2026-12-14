@@ -1,7 +1,10 @@
+import hashlib
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Thread
+
+import pytest
 
 from astra_coder.memory_engine import (
     AstraMemoryEngine,
@@ -49,15 +52,18 @@ def test_identical_memories_are_deduplicated(tmp_path: Path) -> None:
 
 
 def test_namespace_isolation_and_status_filter(tmp_path: Path) -> None:
-    store = engine(tmp_path)
+    store = engine(tmp_path, namespace="alpha")
+    other = engine(tmp_path, namespace="beta")
     store.remember("alpha failure", "alpha fix", namespace="alpha", status="FAILURE")
-    store.remember("beta success", "beta fix", namespace="beta", status="SUCCESS")
+    other.remember("beta success", "beta fix", namespace="beta", status="SUCCESS")
 
-    assert store.search("failure", namespace="default") == ()
+    with pytest.raises(PermissionError):
+        store.search("failure", namespace="default")
     alpha = store.search("failure", namespace="alpha")
     assert alpha and alpha[0].entry.namespace == "alpha"
     assert store.search("fix", namespace="alpha", status=MemoryStatus.SUCCESS) == ()
-    beta = store.search("fix", namespace="beta", status="SUCCESS")
+    beta = other.search("fix", namespace="beta", status="SUCCESS")
+    other.close()
     assert beta and beta[0].entry.namespace == "beta"
     store.close()
 
@@ -144,15 +150,18 @@ def test_memory_writes_are_audited_without_persisting_content(tmp_path: Path) ->
 
 
 def test_forget_export_and_namespace_stats(tmp_path: Path) -> None:
-    store = engine(tmp_path)
+    store = engine(tmp_path, namespace="alpha")
+    other = engine(tmp_path, namespace="beta")
     one = store.remember("one", "fix one", namespace="alpha")
-    two = store.remember("two", "fix two", namespace="beta")
+    two = other.remember("two", "fix two", namespace="beta")
 
-    assert store.stats().namespaces == ("alpha", "beta")
+    assert store.stats().namespaces == ("alpha",)
     assert store.forget(one.id)
     assert not store.forget(one.id)
-    assert [entry.id for entry in store.export()] == [two.id]
-    assert store.forget_namespace("beta") == 1
+    assert not store.forget(two.id)
+    assert [entry.id for entry in other.export()] == [two.id]
+    assert other.forget_namespace("beta") == 1
+    other.close()
     assert store.export() == ()
     store.close()
 
@@ -235,3 +244,33 @@ def test_empty_query_returns_no_matches(tmp_path: Path) -> None:
     assert store.search("   ") == ()
     assert store.search("!!!") == ()
     store.close()
+
+
+def test_project_memory(tmp_path: Path) -> None:
+    source = tmp_path / "a.py"
+    source.write_bytes(b"one")
+    other = tmp_path / "other"
+    other.mkdir()
+    with engine(tmp_path) as db, db.for_project("alice", tmp_path) as store:
+        item = store.remember("alpha", "fix", source_path="a.py")
+        assert item.source_sha256 == hashlib.sha256(b"one").hexdigest()
+        assert store.search("alpha")[0].entry == item
+        for tenant, root in [("alice", other), ("bob", tmp_path)]:
+            with db.for_project(tenant, root) as foreign:
+                assert not foreign.export() and not foreign.search("alpha")
+                assert not foreign.forget(item.id) and not foreign.prune()
+                assert foreign.stats().total == 0
+        with pytest.raises(ValueError):
+            store.remember("alpha", "fix", source_path="../a.py")
+        source.write_bytes(b"two")
+        assert not store.search("alpha") and not store.export()
+        source.unlink()
+        assert not store.recall_relevant_memories("alpha")
+
+
+def test_corrupt_source_digest(tmp_path: Path) -> None:
+    with engine(tmp_path) as store:
+        store.remember("alpha", "fix")
+        with sqlite3.connect(tmp_path / "memory.db") as conn:
+            conn.execute("UPDATE memories SET source_sha256 = ?", ("0" * 64,))
+        assert not store.search("alpha") and not store.export()

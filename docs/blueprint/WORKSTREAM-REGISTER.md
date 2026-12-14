@@ -21,7 +21,7 @@ Source: [ASTRA-CODER-V2.0-CONSOLIDATED.md](ASTRA-CODER-V2.0-CONSOLIDATED.md). Us
 | W6 | Runtime checks verified, independent closure pending | The worker reserves task and daily submitter budgets before each provider attempt, including retries. Unconfirmed attempts retain their reservation. Dependency-aware context and prefix caches rehash declared files, routing policy and manifest on access. Free-only routing and tenant isolation are covered in test_optimization.py and test_stage13_cli_api.py. |
 | W4 | PARTIAL | Verified benchmark JSONL and Stage 10 audit records for provenance, step latency, terminal outcome, usage and repairs divided by attempts. Runtime repair usage requires a configured meter. Compare exported records with a separately retained digest using Trajectory.read_verified. Independent closure evidence remains pending. |
 | W1 | PARTIAL | Tested incremental Python import and symbol indexing, transitive test selection, cycle handling and repository boundaries. Use the pre-change snapshot for deletions. Dynamic imports remain outside static analysis. |
-| W5 | PARTIAL | Verify project isolation in memory and context retrieval. |
+| W5 | VERIFIED LOCALLY | Worker memory uses the audited submitter and repository root. Scoped recall and export reject changed or missing files and invalid hashes. Inline records hash redacted text. WSL ran 995 tests with the cached Stage 13 runtime. |
 | W9 | PROPOSED / PLANNED | No generation or release authority follows from planning. |
 
 Require a documented gap and approved scope before changing an existing stream. Close only against independent evidence under V2 DoD (Section 9). Track S16-B01, S16-B02, S16-B03 / P0-05 separately through release review.

@@ -346,6 +346,7 @@ def test_task_worker_claims_and_completes_one_queued_task(tmp_path: Path) -> Non
     audit = AuditLog(store)
     memory = AstraMemoryEngine(tmp_path / "worker-memory.db", audit=audit, audit_actor="worker-1")
     task = Task(prompt="queued", repo_path=str(tmp_path), state=TaskState.CONTEXT_BUILT)
+    audit.append("developer", "submit", str(task.id), "accepted")
     store.save_task(task)
     store.enqueue_execution(task.id, "developer")
     orchestrator = RecordingOrchestrator()
@@ -373,7 +374,9 @@ def test_task_worker_claims_and_completes_one_queued_task(tmp_path: Path) -> Non
     request = store.get_execution_request(task.id)
     assert request is not None and request.status == "succeeded"
     assert audit.replay(str(task.id))[-1].action == "worker_completed"
-    recalled = memory.search(f"task {task.id}")
+    assert not memory.search("queued")
+    with memory.for_project("developer", tmp_path) as scoped:
+        recalled = scoped.search(f"task {task.id}")
     assert recalled and recalled[0].entry.status is MemoryStatus.SUCCESS
     assert audit.verify_chain()
     memory.close()

@@ -445,18 +445,27 @@ class TaskWorker:
 
     def _remember_outcome(self, task: Task) -> None:
         """Record a terminal worker outcome when the optional memory store is present."""
-        if self._memory is None:
+        if self._memory is None or self._audit is None:
             return
         status = MemoryStatus.SUCCESS if task.state is TaskState.SUCCEEDED else MemoryStatus.FAILURE
         try:
-            self._memory.remember(
-                f"task {task.id}: {task.prompt[:500]}",
-                f"terminal state {task.state.value}; {task.failure_reason or 'no failure reason'}",
-                status=status,
-                tags=("worker", f"state:{task.state.value}"),
-                importance=0.8 if status is MemoryStatus.SUCCESS else 0.5,
-            )
-        except MemoryEngineError:
+            submitters = {
+                event.actor
+                for event in self._audit.replay(str(task.id))
+                if event.action == "submit"
+            }
+            if len(submitters) != 1:
+                return
+            with self._memory.for_project(submitters.pop(), Path(task.repo_path)) as memory:
+                memory.remember(
+                    f"task {task.id}: {task.prompt[:500]}",
+                    f"terminal state {task.state.value}; "
+                    f"{task.failure_reason or 'no failure reason'}",
+                    status=status,
+                    tags=("worker", f"state:{task.state.value}"),
+                    importance=0.8 if status is MemoryStatus.SUCCESS else 0.5,
+                )
+        except (MemoryEngineError, OSError, ValueError):
             # Memory is advisory and must never rewrite terminal task evidence.
             return
 

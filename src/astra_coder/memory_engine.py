@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .redaction import SecretRedactor
 
-SCHEMA_VERSION: Final[int] = 1
+SCHEMA_VERSION: Final[int] = 2
 DEFAULT_DATABASE_PATH: Final[str] = "astramind_memory.db"
 DEFAULT_NAMESPACE: Final[str] = "default"
 DEFAULT_AUDIT_ACTOR: Final[str] = "memory-engine"
@@ -56,6 +56,7 @@ _SCHEMA: Final[str] = """
 CREATE TABLE IF NOT EXISTS memories (
     id TEXT PRIMARY KEY,
     namespace TEXT NOT NULL,
+    source_path TEXT, source_sha256 TEXT,
     context TEXT NOT NULL,
     solution TEXT NOT NULL,
     status TEXT NOT NULL,
@@ -93,6 +94,8 @@ class MemoryEntry(BaseModel):
 
     id: UUID
     namespace: str
+    source_path: str
+    source_sha256: str
     context: str
     solution: str
     status: MemoryStatus
@@ -211,6 +214,8 @@ class AstraMemoryEngine:
         self,
         database_path: str | Path = DEFAULT_DATABASE_PATH,
         *,
+        tenant_id: str | None = None,
+        project_root: Path | None = None,
         namespace: str = DEFAULT_NAMESPACE,
         max_entries: int = 10_000,
         default_ttl_seconds: float | None = None,
@@ -241,6 +246,14 @@ class AstraMemoryEngine:
                 max_tags=max_tags,
             )
         self.config = config
+        if (tenant_id is None) != (project_root is None) or (
+            tenant_id is not None and not tenant_id.strip()
+        ):
+            raise ValueError("tenant and project required together")
+        self._root = project_root.resolve(strict=True) if project_root else None
+        if self._root and not self._root.is_dir():
+            raise ValueError("invalid project")
+        self._scope = json.dumps([tenant_id, str(self._root), config.namespace])
         self._clock = clock or _utcnow
         self._redactor = redactor or SecretRedactor(secret_values)
         self._audit = audit
@@ -321,10 +334,16 @@ class AstraMemoryEngine:
         with self._lock, self._db() as connection:
             row = connection.execute("PRAGMA user_version").fetchone()
             version = int(row[0]) if row is not None else 0
-            if version not in (0, SCHEMA_VERSION):
+            if version not in (0, 1, SCHEMA_VERSION):
                 raise MemoryEngineError(
                     f"unsupported memory schema version {version}; expected {SCHEMA_VERSION}"
                 )
+            if version == 1:
+                connection.execute("BEGIN IMMEDIATE")
+                if connection.execute("PRAGMA user_version").fetchone()[0] == 1:
+                    connection.execute("ALTER TABLE memories ADD COLUMN source_path TEXT")
+                    connection.execute("ALTER TABLE memories ADD COLUMN source_sha256 TEXT")
+                    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             if version == 0:
                 connection.executescript(_SCHEMA)
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -338,6 +357,52 @@ class AstraMemoryEngine:
                 self._connection.close()
                 self._connection = None
 
+    def for_project(self, tenant_id: str, root: Path) -> AstraMemoryEngine:
+        self._db()
+        if self._root or self.config.database_path == ":memory:":
+            raise MemoryEngineError("cannot rebind scoped or in-memory store")
+        return AstraMemoryEngine(
+            config=self.config,
+            tenant_id=tenant_id,
+            project_root=root,
+            clock=self._clock,
+            redactor=self._redactor,
+            audit=self._audit,
+            audit_actor=self._audit_actor,
+        )
+
+    def _namespace(self, namespace: str | None) -> str:
+        if namespace is not None and _require_namespace(namespace) != self.config.namespace:
+            raise PermissionError("foreign namespace")
+        return self._scope
+
+    def _digest(self, path: str, context: str, solution: str) -> str:
+        if path == "inline://context":
+            return hashlib.sha256(json.dumps([context, solution]).encode()).hexdigest()
+        if not self._root or Path(path).anchor or ".." in Path(path).parts:
+            raise ValueError("expected project-relative source")
+        source = self._root / path
+        if source.resolve(strict=True) != source or not source.is_file():
+            raise ValueError("expected regular project file")
+        with source.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    def _hash(self, path: str, digest: str, context: str, solution: str) -> str:
+        return hashlib.sha256(
+            json.dumps([self._scope, path, digest, context, solution]).encode()
+        ).hexdigest()
+
+    def _fresh(self, row: sqlite3.Row) -> bool:
+        try:
+            path, context, solution = row["source_path"], row["context"], row["solution"]
+            digest = self._digest(path, context, solution)
+            return bool(
+                digest == row["source_sha256"]
+                and self._hash(path, digest, context, solution) == row["content_hash"]
+            )
+        except (OSError, ValueError, TypeError, RuntimeError):
+            return False
+
     def remember(
         self,
         context: str,
@@ -346,6 +411,7 @@ class AstraMemoryEngine:
         status: MemoryStatus | str = MemoryStatus.SUCCESS,
         namespace: str | None = None,
         tags: Iterable[str] = (),
+        source_path: str | Path | None = None,
         importance: float = 0.5,
         ttl_seconds: float | None = None,
     ) -> MemoryEntry:
@@ -355,7 +421,7 @@ class AstraMemoryEngine:
         memory_status = (
             status if isinstance(status, MemoryStatus) else MemoryStatus(str(status).upper())
         )
-        target_namespace = _require_namespace(namespace or self.config.namespace)
+        target_namespace = self._namespace(namespace)
         clean_context = _clean_text(context, self.config.max_context_chars, self._redactor)
         clean_solution = _clean_text(solution, self.config.max_solution_chars, self._redactor)
         clean_tags = _tags(tags, self.config.max_tags)
@@ -364,10 +430,12 @@ class AstraMemoryEngine:
         if ttl is not None and ttl <= 0:
             raise ValueError("ttl_seconds must be positive")
         expires_at = now + timedelta(seconds=ttl) if ttl is not None else None
-        content_hash = hashlib.sha256(
-            f"{target_namespace}\0{clean_context}\0{clean_solution}".encode()
-        ).hexdigest()
+        path = "inline://context" if source_path is None else Path(source_path).as_posix()
+        digest = self._digest(path, clean_context, clean_solution)
+        content_hash = self._hash(path, digest, clean_context, clean_solution)
         values = {
+            "source_path": path,
+            "source_sha256": digest,
             "id": str(uuid4()),
             "namespace": target_namespace,
             "context": clean_context,
@@ -384,10 +452,11 @@ class AstraMemoryEngine:
             connection.execute(
                 """
                 INSERT INTO memories (
-                    id, namespace, context, solution, status, tags,
+                    id, namespace, source_path, source_sha256, context, solution, status, tags,
                     importance, content_hash, created_at, updated_at, expires_at
                 ) VALUES (
-                    :id, :namespace, :context, :solution, :status, :tags,
+                    :id, :namespace, :source_path, :source_sha256,
+                    :context, :solution, :status, :tags,
                     :importance, :content_hash, :created_at, :updated_at, :expires_at
                 )
                 ON CONFLICT (namespace, content_hash) DO UPDATE SET
@@ -448,7 +517,7 @@ class AstraMemoryEngine:
         query_tokens = _tokens(query)
         if not query_tokens:
             return ()
-        target_namespace = _require_namespace(namespace) if namespace is not None else None
+        target_namespace = self._namespace(namespace)
         target_status = (
             None
             if status is None
@@ -461,7 +530,7 @@ class AstraMemoryEngine:
             rows = connection.execute(
                 """
                 SELECT * FROM memories
-                WHERE (:namespace IS NULL OR namespace = :namespace)
+                WHERE namespace = :namespace
                   AND (:status IS NULL OR status = :status)
                   AND (:include_expired = 1 OR expires_at IS NULL OR expires_at > :now)
                 ORDER BY importance DESC, updated_at DESC
@@ -478,6 +547,8 @@ class AstraMemoryEngine:
         phrase = query.casefold()
         matches: list[MemoryMatch] = []
         for row in rows:
+            if not self._fresh(row):
+                continue
             entry = self._row_to_entry(row)
             if requested_tags and not set(requested_tags).issubset(entry.tags):
                 continue
@@ -525,7 +596,9 @@ class AstraMemoryEngine:
 
     def forget(self, memory_id: UUID | str) -> bool:
         with self._lock, self._db() as connection:
-            cursor = connection.execute("DELETE FROM memories WHERE id = ?", (str(memory_id),))
+            cursor = connection.execute(
+                "DELETE FROM memories WHERE id = ? AND namespace = ?", (str(memory_id), self._scope)
+            )
             deleted = cursor.rowcount > 0
         if deleted:
             self._append_audit(
@@ -537,7 +610,7 @@ class AstraMemoryEngine:
         return deleted
 
     def forget_namespace(self, namespace: str) -> int:
-        target = _require_namespace(namespace)
+        target = self._namespace(namespace)
         with self._lock, self._db() as connection:
             cursor = connection.execute("DELETE FROM memories WHERE namespace = ?", (target,))
             deleted = cursor.rowcount
@@ -555,15 +628,15 @@ class AstraMemoryEngine:
         now = _as_utc(self._clock())
         with self._lock, self._db() as connection:
             expired = connection.execute(
-                "DELETE FROM memories WHERE expires_at IS NOT NULL AND expires_at <= ?",
-                (now.isoformat(),),
+                "DELETE FROM memories WHERE namespace = ? AND expires_at <= ?",
+                (self._scope, now.isoformat()),
             ).rowcount
             excess = connection.execute(
                 "DELETE FROM memories WHERE id IN ("
-                "SELECT id FROM memories "
+                "SELECT id FROM memories WHERE namespace = ? "
                 "ORDER BY importance DESC, updated_at DESC "
                 "LIMIT -1 OFFSET ?)",
-                (self.config.max_entries,),
+                (self._scope, self.config.max_entries),
             ).rowcount
         removed = max(0, expired) + max(0, excess)
         if removed:
@@ -576,14 +649,14 @@ class AstraMemoryEngine:
         return removed
 
     def export(self, *, namespace: str | None = None) -> tuple[MemoryEntry, ...]:
-        target = _require_namespace(namespace) if namespace is not None else None
+        target = self._namespace(namespace)
         with self._lock:
             rows = (
                 self._db()
                 .execute(
                     """
                 SELECT * FROM memories
-                WHERE (:namespace IS NULL OR namespace = :namespace)
+                WHERE namespace = :namespace
                 ORDER BY created_at, id
                 LIMIT :limit
                 """,
@@ -591,7 +664,7 @@ class AstraMemoryEngine:
                 )
                 .fetchall()
             )
-        return tuple(self._row_to_entry(row) for row in rows)
+        return tuple(self._row_to_entry(row) for row in rows if self._fresh(row))
 
     def stats(self) -> MemoryStats:
         now = _as_utc(self._clock()).isoformat()
@@ -605,13 +678,10 @@ class AstraMemoryEngine:
                         THEN 1 ELSE 0 END) AS expired,
                     MIN(created_at) AS oldest,
                     MAX(created_at) AS newest
-                FROM memories
+                FROM memories WHERE namespace = :scope
                 """,
-                {"now": now},
+                {"now": now, "scope": self._scope},
             ).fetchone()
-            namespace_rows = connection.execute(
-                "SELECT DISTINCT namespace FROM memories ORDER BY namespace"
-            ).fetchall()
             version_row = connection.execute("PRAGMA user_version").fetchone()
         if row is None:
             raise MemoryEngineError("memory statistics could not be read")
@@ -626,7 +696,7 @@ class AstraMemoryEngine:
             total=total,
             active=total - expired,
             expired=expired,
-            namespaces=tuple(str(namespace_row[0]) for namespace_row in namespace_rows),
+            namespaces=(self.config.namespace,) if total else (),
             oldest=oldest,
             newest=newest,
         )
@@ -661,7 +731,9 @@ class AstraMemoryEngine:
         expires_at = datetime.fromisoformat(str(expires_raw)) if expires_raw else None
         return MemoryEntry(
             id=UUID(str(row["id"])),
-            namespace=str(row["namespace"]),
+            namespace=self.config.namespace,
+            source_path=row["source_path"],
+            source_sha256=row["source_sha256"],
             context=str(row["context"]),
             solution=str(row["solution"]),
             status=MemoryStatus(str(row["status"])),
