@@ -258,7 +258,12 @@ class OllamaProvider:
             data = _post_json(
                 self._client,
                 f"{self._base_url}/api/generate",
-                {"model": spec.model, "prompt": request.prompt, "stream": False},
+                {
+                    "model": spec.model,
+                    "prompt": request.prompt,
+                    "stream": False,
+                    "options": {"num_predict": request.max_output_tokens},
+                },
                 self._timeout,
             )
             return ModelResponse(
@@ -395,6 +400,7 @@ class ModelGateway:
         remaining_seconds: float | None = None,
         effective_tier: ModelTier | None = None,
         allowed_keys: frozenset[str] | None = None,
+        before_attempt: Callable[[ModelSpec], None] | None = None,
     ) -> ModelResponse:
         if allowed_keys is None and self.require_network_authorization:
             raise NetworkAuthorizationRequired(
@@ -443,6 +449,8 @@ class ModelGateway:
                     failures.append(f"{key}: task deadline exceeded")
                     deadline_hit = True
                     break
+                if before_attempt is not None:
+                    before_attempt(spec)
                 try:
                     timeout = min(deadline - self._clock(), wall_deadline - time.monotonic())
                     if timeout <= 0:

@@ -175,6 +175,18 @@ def stage13_ledger_path(settings: Settings) -> Path:
     return Path("astra-audit.sqlite3")
 
 
+def budget_policy(settings: Settings) -> PolicyConfig:
+    ledger = stage13_ledger_path(settings)
+    return PolicyConfig(
+        repo_root=settings.repo_root,
+        budget_path=ledger.with_name(ledger.name + ".budgets.sqlite3"),
+        per_task_tokens=settings.per_task_tokens,
+        per_task_cost=settings.per_task_cost,
+        per_tenant_tokens=settings.per_tenant_tokens,
+        per_tenant_cost=settings.per_tenant_cost,
+    )
+
+
 def load_task_plan(path: Path) -> TaskPlan:
     if path.stat().st_size > MAX_PLAN_BYTES:
         raise ValueError("plan file is too large")
@@ -201,7 +213,7 @@ def build_stage13_control_plane(
     app_settings = settings or load_settings()
     store = StateStore(app_settings.database_url)
     audit = AuditLog(store)
-    policy = PolicyEngine(PolicyConfig(repo_root=app_settings.repo_root))
+    policy = PolicyEngine(budget_policy(app_settings))
     service = TaskService(
         store,
         policy,

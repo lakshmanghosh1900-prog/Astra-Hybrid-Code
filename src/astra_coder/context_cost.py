@@ -141,8 +141,37 @@ class ContextOptimizer:
             raise PermissionError("security context changed or summarized")
 
 
+@dataclass(frozen=True)
+class CacheInputs:
+    """Live dependencies of a repository-backed cache, evaluated on every access."""
+
+    files: tuple[Path, ...]
+    manifest: Path
+    routing_policy: Callable[[], object]
+    tenant: str
+
+    def digest(self) -> str:
+        if not self.tenant.strip():
+            raise PermissionError("missing cache tenant")
+        hashes = []
+        for path in (self.manifest, *sorted(set(self.files))):
+            if path.is_symlink() or not path.is_file():
+                raise PermissionError("unavailable cache input")
+            with path.open("rb") as stream:
+                hashes.append(
+                    (str(path.resolve()), hashlib.file_digest(stream, "sha256").hexdigest())
+                )
+        data = json.dumps(
+            [self.tenant, hashes, self.routing_policy()], sort_keys=True, allow_nan=False
+        )
+        return hashlib.sha256(data.encode()).hexdigest()
+
+
 class PrefixCache:
-    def __init__(self, clock: Callable[[], float] = time.time):
+    def __init__(
+        self, clock: Callable[[], float] = time.time, *, inputs: CacheInputs | None = None
+    ):
+        self.inputs = inputs
         self.clock = clock
         self._items: dict[str, tuple[str, float]] = {}
 
@@ -152,6 +181,9 @@ class PrefixCache:
         return hashlib.sha256(
             json.dumps([prompt, asdict(scope), model], sort_keys=True).encode()
         ).hexdigest()
+
+    def _bound_key(self, prompt: str, scope: SecurityContext, model: str) -> str:
+        return self.key(prompt, scope, model) + (self.inputs.digest() if self.inputs else "")
 
     def put(
         self,
@@ -164,14 +196,14 @@ class PrefixCache:
     ) -> None:
         if not authorize() or not self.clock() < expires < float("inf"):
             raise PermissionError("cache authorization expired or denied")
-        self._items[self.key(prompt, scope, model)] = (response, expires)
+        self._items[self._bound_key(prompt, scope, model)] = (response, expires)
 
     def get(
         self, prompt: str, scope: SecurityContext, model: str, authorize: Callable[[], bool]
     ) -> str | None:
         if not authorize():
             raise PermissionError("current RBAC denied cache reuse")
-        item = self._items.get(self.key(prompt, scope, model))
+        item = self._items.get(self._bound_key(prompt, scope, model))
         if item is None:
             return None
         if self.clock() >= item[1]:

@@ -8,17 +8,18 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from threading import Event
 
 from .agents import ArchitectAgent, EditorAgent, IndependentReviewerAgent, Plan
 from .audit_bridge import LedgerTransitionBridge
 from .config import Settings, load_settings
-from .control_plane import stage13_ledger_path
+from .control_plane import budget_policy, stage13_ledger_path
 from .free_cascade import CascadePlanBuilder, build_free_cascade_gateway
 from .memory_engine import AstraMemoryEngine
 from .persistence import AuditLog, StateStore
-from .policy import Actor, PolicyConfig, PolicyEngine
+from .policy import Actor, PolicyEngine
 from .rea.enforcement import require_stage05b_execution
 from .redaction import SecretRedactor
 from .runtime import Task
@@ -44,6 +45,7 @@ def build_architect(
     policy: PolicyEngine,
     actor: Actor,
     audit_sink: AuditSink,
+    tenant_for: Callable[[Task], str] | None = None,
 ) -> ArchitectAgent:
     """Build the default free-cascade planner; structured JSON is an explicit fallback."""
     if settings.worker_plan_mode == "structured":
@@ -55,6 +57,7 @@ def build_architect(
             policy=policy,
             actor=actor,
             audit_sink=audit_sink,
+            tenant_for=tenant_for,
             redactor=SecretRedactor(settings.secret_values()),
             allow_remote_t4=settings.allow_remote_t4,
             allow_paid_remote=settings.allow_paid_remote,
@@ -126,7 +129,7 @@ def main() -> int:
             audit_actor=worker_id,
         )
         store.recover_worker_after_restart(audit, worker_id)
-        policy = PolicyEngine(PolicyConfig(repo_root=settings.repo_root))
+        policy = PolicyEngine(budget_policy(settings))
         worker_actor = Actor(actor_id=worker_id, role=settings.worker_role)
 
         def audit_sink(
@@ -138,7 +141,13 @@ def main() -> int:
         ) -> object:
             return audit.append(actor_id, action, target, decision, metadata)
 
-        architect = build_architect(settings, policy, worker_actor, audit_sink)
+        def tenant_for(task: Task) -> str:
+            submitters = {e.actor for e in audit.events(str(task.id)) if e.action == "submit"}
+            if len(submitters) != 1:
+                raise PermissionError("missing or ambiguous task submitter")
+            return submitters.pop()
+
+        architect = build_architect(settings, policy, worker_actor, audit_sink, tenant_for)
         guard = PolicyExecutionGuard(store, policy, worker_actor)
         factory = DockerOrchestratorFactory(
             architect,

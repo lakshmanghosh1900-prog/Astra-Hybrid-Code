@@ -5,9 +5,11 @@ import hmac
 import json
 import secrets
 import tempfile
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 
 from .hybrid_skill import contained
@@ -21,6 +23,7 @@ from .rea.receipt import (
 )
 from .role_capabilities import role_context
 from .role_workflow import Plan, workspace_digest
+from .trajectory import Status, Step, Trajectory
 from .verification import GateSpec, SubprocessVerificationRunner, VerificationEngine
 
 
@@ -55,6 +58,7 @@ class ClosedLoopVerification:
         repairs: int = 3,
         *,
         mandatory_requirements: tuple[str, ...] = (),
+        usage_delta: Callable[[], tuple[int, Decimal]] | None = None,
     ):
         if type(repairs) is not int or not 0 <= repairs <= 3 or not gates:
             raise ValueError("invalid verification policy")
@@ -63,6 +67,7 @@ class ClosedLoopVerification:
             raise PermissionError("external audit required")
         self.approver, self.gates, self.repairs = approver, gates, repairs
         self.mandatory_requirements = mandatory_requirements
+        self.usage_delta = usage_delta
         self._key = secrets.token_bytes(32)
         self._fixtures: Mapping[str, str] = {}
         self._operation = uuid.uuid4().hex
@@ -225,9 +230,52 @@ class ClosedLoopVerification:
         fixtures: Mapping[str, str],
         repair: Callable[[Plan, str, AttemptEvidence], str],
     ) -> str:
+        self._operation = uuid.uuid4().hex
+        steps: list[Step] = []
+        status: Status = "BLOCKED"
+        try:
+            result = self._run(plan, code, fixtures, repair, steps)
+            status = "PASS"
+            return result
+        except RepairExhausted:
+            status = "FAIL"
+            raise
+        finally:
+            if steps:
+                record = Trajectory.build(
+                    self._operation,
+                    hashlib.sha256(plan.target.encode()).hexdigest(),
+                    "live_runtime",
+                    status,
+                    steps,
+                    usage_metered=self.usage_delta is not None,
+                )
+                self._receipt(
+                    "trajectory", record.attempts, record.model_dump_json(), status == "PASS"
+                )
+
+    def _run(
+        self,
+        plan: Plan,
+        code: str,
+        fixtures: Mapping[str, str],
+        repair: Callable[[Plan, str, AttemptEvidence], str],
+        steps: list[Step],
+    ) -> str:
         snapshot = dict(fixtures)
         for attempt in range(self.repairs + 1):
-            evidence = self.verify(plan, code, snapshot, attempt)
+            started = time.monotonic_ns()
+            try:
+                evidence = self.verify(plan, code, snapshot, attempt)
+            finally:
+                steps.append(
+                    Step(
+                        stage="verify",
+                        latency_ns=time.monotonic_ns() - started,
+                        tokens=0,
+                        cost=Decimal(0),
+                    )
+                )
             if dict(fixtures) != snapshot:
                 raise PermissionError("stale fixture inputs")
             self.authenticate(evidence, code, attempt)
@@ -248,8 +296,20 @@ class ClosedLoopVerification:
             if attempt == self.repairs:
                 raise RepairExhausted("Human Sovereign Root escalation: three repairs exhausted")
             self._gate("editor")
-            with role_context():
-                code = repair(plan, code, evidence)
+            started = time.monotonic_ns()
+            try:
+                with role_context():
+                    code = repair(plan, code, evidence)
+            finally:
+                tokens, cost = self.usage_delta() if self.usage_delta else (0, Decimal(0))
+                steps.append(
+                    Step(
+                        stage="repair",
+                        latency_ns=time.monotonic_ns() - started,
+                        tokens=tokens,
+                        cost=cost,
+                    )
+                )
             if not isinstance(code, str):
                 raise PermissionError("repair must return code data")
             self._receipt("editor", attempt + 1, evidence.output, False)

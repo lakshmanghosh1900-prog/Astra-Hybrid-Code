@@ -8,10 +8,10 @@ agents and config; none of those modules import it.
 from __future__ import annotations
 
 import json
-import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal
 
 from astra_coder.agents import Plan, PlanAction
 from astra_coder.config import Settings
@@ -88,7 +88,7 @@ def default_allow_remote(risk: RiskTier, *, allow_remote_t4: bool = False) -> bo
 
 def estimate_prompt_tokens(prompt: str) -> int:
     """Deterministic prompt-token estimate used for pre-flight and context fit."""
-    return max(1, math.ceil(len(prompt) / 4))
+    return max(1, len(prompt.encode("utf-8")))
 
 
 def is_free_qualified(spec: ModelSpec) -> bool:
@@ -200,6 +200,7 @@ class BudgetRunner:
     cascade_policy: FreeCascadePolicy = field(default_factory=FreeCascadePolicy)
     clock: Callable[[], float] = time.monotonic
     started_at: float | None = None
+    tenant_id: str | None = None
 
     def __post_init__(self) -> None:
         if not self.task_id:
@@ -262,6 +263,40 @@ class BudgetRunner:
         if not any(spec_key(spec) in allowed for spec in candidates):
             self._emit("gateway_unavailable", "deny", {"reason": "no network-authorized candidate"})
             raise GatewayUnavailable("no network-authorized candidate")
+        reservations: list[tuple[int, ModelSpec, Decimal]] = []
+
+        def reserve(spec: ModelSpec) -> None:
+            if spec not in candidates or spec_key(spec) not in allowed:
+                raise GatewayUnavailable("routing policy changed")
+            cascade = self.gateway.cascade_policy
+            if not is_free_qualified(spec) and not (
+                isinstance(cascade, FreeCascadePolicy)
+                and not cascade.free_only
+                and cascade.allow_paid_remote
+                and (spec.input_cost_per_1k > 0 or spec.output_cost_per_1k > 0)
+                and not spec.free_tier
+                and spec.paid_authorized
+                and request.allow_paid_remote
+                and not spec.local
+            ):
+                raise GatewayUnavailable("paid routing denied")
+            cost = (
+                Decimal(str(spec.input_cost_per_1k)) * prompt_tokens
+                + Decimal(str(spec.output_cost_per_1k)) * request.max_output_tokens
+            ) / 1000
+            try:
+                reservation = self.policy.reserve_attempt(
+                    self.task_id,
+                    self.actor if self.tenant_id is None else self.tenant_id,
+                    projected_tokens,
+                    cost,
+                    self.task.limits.max_tokens,
+                )
+            except PolicyDenied as exc:
+                self._emit("budget_denied", "denied", {"reason": str(exc)})
+                raise BudgetExceeded(str(exc)) from exc
+            reservations.append((reservation, spec, cost))
+
         remaining = self._remaining_seconds()
         try:
             response = self.gateway.generate(
@@ -269,22 +304,37 @@ class BudgetRunner:
                 remaining_seconds=remaining,
                 effective_tier=effective,
                 allowed_keys=allowed,
+                before_attempt=reserve,
             )
         except GatewayUnavailable as exc:
             self._emit("gateway_unavailable", "deny", {"reason": str(exc)})
             raise
+        reservation, selected, reserved_cost = reservations[-1]
         actual_tokens = response.input_tokens + response.output_tokens
-        if actual_tokens == 0:
+        if actual_tokens == 0 or (
+            not selected.free_tier and (not response.input_tokens or not response.output_tokens)
+        ):
             response = ModelResponse(
                 content=response.content,
                 provider=response.provider,
                 model=response.model,
-                input_tokens=prompt_tokens,
-                output_tokens=request.max_output_tokens,
-                cost=response.cost,
+                input_tokens=max(prompt_tokens, response.input_tokens),
+                output_tokens=max(request.max_output_tokens, response.output_tokens),
+                cost=max(response.cost, float(reserved_cost)),
                 usage_estimated=True,
             )
-            actual_tokens = projected_tokens
+            actual_tokens = response.input_tokens + response.output_tokens
+        billed = max(
+            Decimal(str(response.cost)),
+            (
+                Decimal(str(selected.input_cost_per_1k)) * response.input_tokens
+                + Decimal(str(selected.output_cost_per_1k)) * response.output_tokens
+            )
+            / 1000,
+        )
+        if billed > Decimal(str(response.cost)):
+            response = response.model_copy(update={"cost": float(billed)})
+        tenant_ok = self.policy.settle_attempt(reservation, actual_tokens, billed)
         metadata: dict[str, object] = {
             "provider": response.provider,
             "model": response.model,
@@ -314,6 +364,9 @@ class BudgetRunner:
             )
             raise
         self._mirror_task_tokens()
+        if not tenant_ok:
+            self._emit("provider_usage_overrun", "denied", metadata)
+            raise BudgetExceeded("tenant budget exceeded")
         self._emit("provider_call", "completed", metadata)
         return response
 
@@ -579,6 +632,7 @@ def build_plan_builder(
     redactor: SecretRedactor,
     audit_sink: AuditSink,
     max_output_tokens: int = 2048,
+    tenant_id: str | None = None,
 ) -> LLMPlanBuilder:
     """Build BudgetRunner + LLMPlanBuilder for one task. Fails closed if any guard is absent."""
     cascade = gateway.cascade_policy
@@ -592,6 +646,7 @@ def build_plan_builder(
         redactor=redactor,
         audit_sink=audit_sink,
         cascade_policy=runner_policy,
+        tenant_id=tenant_id,
     )
     return LLMPlanBuilder(
         runner=runner,
@@ -612,6 +667,7 @@ class CascadePlanBuilder:
     allow_remote_t4: bool = False
     allow_paid_remote: bool = False
     max_output_tokens: int = 2048
+    tenant_for: Callable[[Task], str] | None = None
 
     def __call__(self, task: Task, repository_context: str) -> Plan:
         authorizer = NetworkAuthorizer(
@@ -629,6 +685,7 @@ class CascadePlanBuilder:
             authorizer=authorizer,
             redactor=self.redactor,
             audit_sink=self.audit_sink,
+            tenant_id=self.tenant_for(task) if self.tenant_for else self.actor.actor_id,
             max_output_tokens=self.max_output_tokens,
         )
         return builder(task, repository_context)

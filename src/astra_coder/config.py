@@ -49,6 +49,10 @@ class Settings:
     openrouter_api_key: str | None = field(default=None, repr=False)
     groq_base_url: str = DEFAULT_GROQ_BASE_URL
     groq_api_key: str | None = field(default=None, repr=False)
+    per_task_tokens: int = 100000
+    per_task_cost: float = 100.0
+    per_tenant_tokens: int = 1000000
+    per_tenant_cost: float = 1000.0
     free_cascade_order: tuple[str, ...] = DEFAULT_FREE_CASCADE_ORDER
     allow_paid_remote: bool = False
     allow_remote_t4: bool = False
@@ -158,6 +162,10 @@ def load_settings(environ: dict[str, str] | None = None) -> Settings:
         openrouter_api_key=values.get("ASTRA_OPENROUTER_API_KEY"),
         groq_base_url=values.get("ASTRA_GROQ_BASE_URL", DEFAULT_GROQ_BASE_URL),
         groq_api_key=values.get("ASTRA_GROQ_API_KEY"),
+        per_task_tokens=int(values.get("ASTRA_PER_TASK_TOKENS", "100000")),
+        per_task_cost=float(values.get("ASTRA_PER_TASK_COST", "100")),
+        per_tenant_tokens=int(values.get("ASTRA_PER_TENANT_TOKENS", "1000000")),
+        per_tenant_cost=float(values.get("ASTRA_PER_TENANT_COST", "1000")),
         free_cascade_order=_cascade_order(values),
         allow_paid_remote=_boolean(values, "ASTRA_ALLOW_PAID_REMOTE", False),
         allow_remote_t4=_boolean(values, "ASTRA_ALLOW_REMOTE_T4", False),

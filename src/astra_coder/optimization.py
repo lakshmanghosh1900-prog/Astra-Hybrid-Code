@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .context_cost import CacheInputs
 from .intelligence import ContextBudgeter, ContextItem, ContextPackage, RepositoryIndexer
 from .paths import contained_path
 
@@ -18,19 +20,22 @@ from .paths import contained_path
 class ContextCache:
     """Bounded in-memory cache keyed by a stable context request hash."""
 
-    def __init__(self, max_entries: int = 128) -> None:
+    def __init__(self, max_entries: int = 128, *, inputs: CacheInputs | None = None) -> None:
+        self.inputs = inputs
         if max_entries <= 0:
             raise ValueError("max_entries must be positive")
         self.max_entries = max_entries
         self._items: OrderedDict[str, ContextPackage] = OrderedDict()
 
     def get(self, key: str) -> ContextPackage | None:
+        key = self.key(key, self.inputs.digest() if self.inputs else "")
         item = self._items.get(key)
         if item is not None:
             self._items.move_to_end(key)
         return item
 
     def put(self, key: str, value: ContextPackage) -> None:
+        key = self.key(key, self.inputs.digest() if self.inputs else "")
         self._items[key] = value
         self._items.move_to_end(key)
         while len(self._items) > self.max_entries:
@@ -38,7 +43,7 @@ class ContextCache:
 
     @staticmethod
     def key(*parts: str) -> str:
-        return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
+        return hashlib.sha256(json.dumps(parts).encode("utf-8")).hexdigest()
 
 
 class ContextCompactor:

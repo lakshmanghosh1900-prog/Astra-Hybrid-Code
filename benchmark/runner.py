@@ -9,6 +9,7 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Literal
+from uuid import uuid4
 
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +22,7 @@ from astra_coder.persistence import AuditLog, StateStore
 from astra_coder.policy import Actor, PolicyConfig, PolicyEngine
 from astra_coder.runtime import TaskState
 from astra_coder.service import TaskService
+from astra_coder.trajectory import Step, Trajectory
 from astra_coder.verification import SubprocessVerificationRunner
 from astra_coder.worker import TaskWorker
 from astra_coder.worker_main import build_worker_store
@@ -74,6 +76,10 @@ class Result:
     duration: float = 0.0
     error: str = ""
     evidence: str = ""
+    trajectory: Trajectory | None = None
+    worker_start: int | None = None
+    worker_end: int | None = None
+    usage_metered: bool = False
 
 
 def regression(node: str) -> None:
@@ -140,14 +146,18 @@ def execute(case: Case, result: Result) -> None:
         worker = TaskWorker(
             lambda _: runner, lambda _: repo, store=worker_store, audit=AuditLog(worker_store)
         )
+        result.worker_start = time.monotonic_ns()
         outcome = worker.run_next(
             lambda _: module.read_text(encoding="utf-8") if module.exists() else ""
         )
+        result.worker_end = time.monotonic_ns()
         if outcome is None or outcome.task.id != task.id:
             raise RuntimeError("missing worker result or mismatched task")
         result.tokens_used = outcome.task.tokens
         costs = control.cost_report(admin, root)
+        result.tokens_used = max(result.tokens_used, costs.total_tokens)
         result.cost = Decimal(costs.estimated_cost)
+        result.usage_metered = True
         if result.tokens_used or costs.total_tokens or result.cost != 0:
             raise RuntimeError("unexpected billable usage in offline mode")
         audit = control.verify_audit(admin, root)
@@ -189,17 +199,52 @@ def execute(case: Case, result: Result) -> None:
             result.evidence += f" + tests/{case.regression}"
 
 
-def run(tasks: list[Case]) -> list[Result]:
+def run(tasks: list[Case], *, audit: Path | None = None) -> list[Result]:
     results = []
     for case in tasks:
         result = Result(case.task_id)
-        started = time.monotonic()
+        started = time.monotonic_ns()
         try:
             execute(case, result)
             result.status = "PASS"
         except Exception as exc:
             result.error = f"{type(exc).__name__}: {exc}"
-        result.duration = time.monotonic() - started
+        ended = time.monotonic_ns()
+        result.duration = (ended - started) / 1e9
+        steps = [
+            Step(
+                stage="setup",
+                latency_ns=(result.worker_start or ended) - started,
+                tokens=0,
+                cost=Decimal(0),
+            )
+        ]
+        if result.worker_start is not None:
+            steps.append(
+                Step(
+                    stage="worker",
+                    latency_ns=(result.worker_end or ended) - result.worker_start,
+                    tokens=result.tokens_used,
+                    cost=result.cost,
+                )
+            )
+        if result.worker_end is not None:
+            steps.append(
+                Step(
+                    stage="checks", latency_ns=ended - result.worker_end, tokens=0, cost=Decimal(0)
+                )
+            )
+        result.trajectory = Trajectory.build(
+            uuid4().hex,
+            result.task_id,
+            "offline_fixture",
+            "PASS" if result.status == "PASS" else "FAIL",
+            steps,
+            usage_metered=result.usage_metered,
+        )
+        if audit is not None:
+            with audit.open("a", encoding="utf-8") as stream:
+                print(result.trajectory.model_dump_json(), file=stream)
         results.append(result)
         print(result.task_id, result.status, result.error or result.evidence, flush=True)
     return results
@@ -237,7 +282,7 @@ def main() -> int:
         or len({case.regression for case in tasks if case.regression}) < 5
     ):
         raise ValueError("insufficient benchmark coverage")
-    results = run(tasks)
+    results = run(tasks, audit=ROOT / "benchmark-trajectories.jsonl")
     REPORT.write_text(render(tasks, results), encoding="utf-8")
     return int(any(row.status != "PASS" for row in results))
 

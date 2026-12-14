@@ -1,12 +1,15 @@
 import hashlib
+import json
 import sys
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from astra_coder.role_workflow import Plan
+from astra_coder.trajectory import Trajectory
 from astra_coder.verification import GateName, GateSpec
 from astra_coder.verification_loop import ClosedLoopVerification, RepairExhausted
 
@@ -49,6 +52,32 @@ def test_w3_g03_incomplete_tests_block_success(loop, missing):
     assert not summary.passed
     with pytest.raises(VerificationIncomplete):
         engine.require_success(summary)
+
+
+def test_trajectory_exhaustion(loop):
+    with pytest.raises(RepairExhausted):
+        loop.run(PLAN, "value = 0", FIXTURES, lambda p, c, e: c)
+    event = json.loads(loop.audit.read_text())["events"][-1]
+    record = Trajectory.model_validate_json(event["evidence_reference"])
+    assert (record.status, record.attempts, record.repairs) == ("FAIL", 4, 3)
+    assert not record.usage_metered
+
+
+def test_trajectory_repairs(loop):
+    loop.usage_delta = lambda: (7, Decimal("0.01"))
+    loop.run(
+        PLAN, "value = 0", FIXTURES, lambda p, c, e: PLAN.replacement if e.attempt else "value = 1"
+    )
+    event = json.loads(loop.audit.read_text())["events"][-1]
+    record = Trajectory.model_validate_json(event["evidence_reference"])
+    assert (record.mode, record.status) == ("live_runtime", "PASS")
+    assert record.usage_metered
+    assert (record.attempts, record.repairs, record.repair_rate) == (3, 2, 2 / 3)
+    assert (record.tokens, record.cost) == (14, Decimal("0.02"))
+    assert [s.stage for s in record.steps] == ["verify", "repair", "verify", "repair", "verify"]
+    assert all(s.latency_ns >= 0 for s in record.steps)
+    with pytest.raises(ValueError):
+        Trajectory.model_validate({**record.model_dump(), "steps": record.steps[:-1]})
 
 
 def test_w3_g04_verified_digest_rejects_changed_candidate(loop):

@@ -696,3 +696,44 @@ def test_transition_bridge_is_idempotent(tmp_path: Path, monkeypatch: pytest.Mon
     records = bridge.records()
     states = [record["payload"][1] for record in records if record["event_type"] == "TASK"]
     assert states == ["Pending", "Approved", "Running"]
+
+
+def test_w6_durable_tenant_isolation(tmp_path: Path) -> None:
+    from decimal import Decimal
+
+    from astra_coder.config import load_settings
+    from astra_coder.control_plane import budget_policy
+    from astra_coder.policy import PolicyDenied
+
+    settings = load_settings(
+        {
+            "ASTRA_AUDIT_LEDGER_PATH": str(tmp_path / "events.db"),
+            "ASTRA_PER_TENANT_COST": "1",
+            "ASTRA_PER_TASK_COST": "1",
+        }
+    )
+    config = budget_policy(settings)
+    first = PolicyEngine(config)
+    first.reserve_attempt("one", "alice", 2, Decimal("1"), 10)
+    restarted = PolicyEngine(config)
+    with pytest.raises(PolicyDenied, match="tenant cost"):
+        restarted.reserve_attempt("two", "alice", 2, Decimal("0.01"), 10)
+    restarted.reserve_attempt("three", "bob", 2, Decimal("1"), 10)
+    with pytest.raises(PolicyDenied, match="task cost"):
+        first.reserve_attempt("three", "bob", 2, Decimal("0.01"), 10)
+
+
+@pytest.mark.parametrize(
+    "provider_name,model", [("openrouter", "paid"), ("openai_compatible", "paid")]
+)
+def test_w6_free_only_rejects_paid_escalation(provider_name: str, model: str) -> None:
+    from astra_coder.gateway import GatewayUnavailable, ModelRequest
+    from test_free_cascade import FakeProvider, make_gateway, make_runner, make_task, spec
+
+    provider = FakeProvider([])
+    paid = spec(provider_name, model, free_tier=False, paid_authorized=True)
+    gateway = make_gateway([paid], {provider_name: provider})
+    runner = make_runner(gateway, PolicyEngine(), make_task())
+    with pytest.raises(GatewayUnavailable):
+        runner.complete(ModelRequest(prompt="x", allow_paid_remote=True))
+    assert provider.calls == 0

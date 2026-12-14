@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from threading import RLock
 
@@ -76,9 +78,12 @@ class PolicyConfig(BaseModel):
     model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
     repo_root: Path | None = None
+    budget_path: Path | None = None
+    per_tenant_tokens: int = Field(default=1_000_000, ge=0, strict=True)
+    per_tenant_cost: float = Field(default=1000.0, ge=0)
     per_task_tokens: int = Field(default=100_000, gt=0, le=MAX_TOKENS // 2, strict=True)
     daily_tokens: int = Field(default=1_000_000, gt=0, le=MAX_TOKENS // 2, strict=True)
-    per_task_cost: float = Field(default=100.0, gt=0.0, le=MAX_COST / 2)
+    per_task_cost: float = Field(default=100.0, ge=0.0, le=MAX_COST / 2)
     daily_cost: float = Field(default=1_000.0, gt=0.0, le=MAX_COST / 2)
     approval_min_risk: RiskTier = RiskTier.T2
 
@@ -168,6 +173,7 @@ class PolicyEngine:
             raise PolicyDenied("invalid policy configuration")
         self.config = config or PolicyConfig()
         self._lock = RLock()
+        self._budget_db: sqlite3.Connection | None = None
         self._task_usage: defaultdict[str, Usage] = defaultdict(Usage)
         self._daily_usage: defaultdict[_DayKey, Usage] = defaultdict(Usage)
         self._approvals: dict[str, tuple[str, str | None, str | None]] = {}
@@ -318,6 +324,92 @@ class PolicyEngine:
                 raise PolicyDenied(error)
             current, _ = self._accumulate(task_id, tokens, cost)
             return current.model_copy(deep=True)
+
+    def _reservations(self) -> sqlite3.Connection:
+        if self._budget_db is None:
+            db = sqlite3.connect(self.config.budget_path or ":memory:", check_same_thread=False)
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS attempts (id INTEGER PRIMARY KEY, "
+                "task TEXT, tenant TEXT, day TEXT, tokens INTEGER, cost TEXT)"
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS attempts_day ON attempts(day)")
+            db.execute("CREATE INDEX IF NOT EXISTS attempts_task ON attempts(task)")
+            self._budget_db = db
+        return self._budget_db
+
+    def reserve_attempt(
+        self, task_id: str, tenant: str, tokens: int, cost: Decimal, task_limit: int
+    ) -> int:
+        """Commit before dispatch. Ambiguous attempts retain the full reservation."""
+        if not tenant.strip() or tokens <= 0 or not cost.is_finite() or cost < 0:
+            raise PolicyDenied("invalid provider reservation")
+        with self._lock, self._reservations() as db:
+            db.execute("BEGIN IMMEDIATE")
+            day = self._today().isoformat()
+            config = self.config
+            for label, query, args, token_cap, cost_cap in (
+                (
+                    "per-task",
+                    "SELECT tokens,cost FROM attempts WHERE task=?",
+                    (task_id,),
+                    min(task_limit, config.per_task_tokens),
+                    config.per_task_cost,
+                ),
+                (
+                    "per-tenant",
+                    "SELECT tokens,cost FROM attempts WHERE day=? AND tenant=?",
+                    (day, tenant),
+                    config.per_tenant_tokens,
+                    config.per_tenant_cost,
+                ),
+                (
+                    "daily",
+                    "SELECT tokens,cost FROM attempts WHERE day=?",
+                    (day,),
+                    config.daily_tokens,
+                    config.daily_cost,
+                ),
+            ):
+                used = tokens
+                spend = cost
+                for count, price in db.execute(query, args):
+                    used += count
+                    spend += Decimal(price)
+                if used > token_cap:
+                    raise PolicyDenied(f"{label} token budget exceeded")
+                if spend > Decimal(str(cost_cap)):
+                    raise PolicyDenied(f"{label} cost budget exceeded")
+            row = db.execute(
+                "INSERT INTO attempts(task,tenant,day,tokens,cost) VALUES(?,?,?,?,?)",
+                (task_id, tenant, day, tokens, str(cost)),
+            )
+            if row.lastrowid is None:
+                raise PolicyDenied("reservation unavailable")
+            return row.lastrowid
+
+    def settle_attempt(self, reservation: int, tokens: int, cost: Decimal) -> bool:
+        with self._lock, self._reservations() as db:
+            if (
+                db.execute(
+                    "UPDATE attempts SET tokens=?,cost=? WHERE id=?",
+                    (tokens, str(cost), reservation),
+                ).rowcount
+                != 1
+            ):
+                raise PolicyDenied("missing provider reservation")
+            tenant, day = db.execute(
+                "SELECT tenant,day FROM attempts WHERE id=?", (reservation,)
+            ).fetchone()
+            total = 0
+            spend = Decimal(0)
+            for count, price in db.execute(
+                "SELECT tokens,cost FROM attempts WHERE tenant=? AND day=?", (tenant, day)
+            ):
+                total += count
+                spend += Decimal(price)
+            return total <= self.config.per_tenant_tokens and spend <= Decimal(
+                str(self.config.per_tenant_cost)
+            )
 
     def can_afford(self, task_id: str, tokens: int, cost: float) -> str | None:
         """Read-only pre-flight check; returns the first exceeded limit reason."""

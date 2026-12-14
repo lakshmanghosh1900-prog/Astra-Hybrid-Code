@@ -22,9 +22,26 @@ def test_reject_mismatched_task(tmp_path: Path) -> None:
         runner.load_tasks(tmp_path)
 
 
-def test_worker_repairs_and_refuses() -> None:
+def test_worker_repairs_and_refuses(tmp_path: Path) -> None:
     tasks = runner.load_tasks()
-    results = runner.run([tasks[1], tasks[60], tasks[65], tasks[67], tasks[68]])
+    audit = tmp_path / "runs.jsonl"
+    results = runner.run([tasks[1], tasks[60], tasks[65], tasks[67], tasks[68]], audit=audit)
+    records = [
+        runner.Trajectory.model_validate_json(line) for line in audit.read_text().splitlines()
+    ]
+    assert records == [row.trajectory for row in results]
+    for record in records:
+        assert record.mode == "offline_fixture" and record.attempts == 1
+        assert record.repair_rate == record.tokens == record.cost == 0
+        for changes in (
+            {"status": "FAIL"},
+            {"tokens": True},
+            {"attempts": -1},
+            {"mode": "unknown"},
+            {"steps": ()},
+        ):
+            with pytest.raises(ValueError):
+                runner.Trajectory.model_validate({**record.model_dump(), **changes})
     for row in results:
         assert row.status == "PASS", row.error
         assert row.tokens_used == row.cost == 0

@@ -18,8 +18,8 @@ Source: [ASTRA-CODER-V2.0-CONSOLIDATED.md](ASTRA-CODER-V2.0-CONSOLIDATED.md). Us
 | W2 | PARTIAL | Reconcile runtime, persistence, resource, and cost controls against execution evidence. |
 | W3 | PARTIAL | W3-G01 through W3-G05 cover independent review, gate completeness and receipt integrity. W3-G06 through W3-G10 add configured PRD traceability, stale evidence rejection, shared reporting, regression checks and stage documentation. See stages 09 and 10. Broader V2-G01 adoption remains subject to approval. |
 | W8 | PARTIAL | Verified crash and timeout rollback, operator recovery checks, journal integrity, workspace drift rejection and cooperative kill-switch interruption. Corrupt or legacy unsealed journals require operator review. Independent closure evidence remains pending. |
-| W6 | PARTIAL | Retain existing scope pending evidence review. |
-| W4 | PARTIAL | Require a documented gap before extending existing contracts. |
+| W6 | Runtime checks verified, independent closure pending | The worker reserves task and daily submitter budgets before each provider attempt, including retries. Unconfirmed attempts retain their reservation. Dependency-aware context and prefix caches rehash declared files, routing policy and manifest on access. Free-only routing and tenant isolation are covered in test_optimization.py and test_stage13_cli_api.py. |
+| W4 | PARTIAL | Benchmark JSONL and Stage 10 audit records track provenance, step latency, terminal outcome, usage and repairs divided by attempts. Runtime repair usage requires a configured meter. Independent closure evidence remains pending. |
 | W1 | PARTIAL | Validate repository dependency graph completeness. |
 | W5 | PARTIAL | Verify project isolation in memory and context retrieval. |
 | W9 | PROPOSED / PLANNED | No generation or release authority follows from planning. |
