@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from astra_coder.docker_tools import DockerToolMesh
 from astra_coder.sandbox import (
     DockerSandbox,
+    SandboxLimits,
     SandboxRequest,
     SandboxResult,
     SubprocessDockerRunner,
@@ -204,6 +205,9 @@ def test_named_volume_exposes_only_task_subpath(tmp_path: Path, read_only: bool)
         "-i",
         "--network=none",
         "--read-only",
+        "--pids-limit=128",
+        "--memory=512m",
+        "--cpus=1.0",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges:true",
         "--user=10001:10001",
@@ -294,6 +298,38 @@ def test_volume_and_subpath_are_required_together(tmp_path: Path, scope: dict[st
         SandboxRequest.model_validate(
             {"image": "astra:test", "argv": ["pytest"], "workspace": tmp_path, **scope}
         )
+
+
+def test_sandbox_applies_custom_limits(tmp_path: Path) -> None:
+    request = SandboxRequest(
+        image="astra:test",
+        argv=["python"],
+        workspace=tmp_path,
+        limits=SandboxLimits(cpus=0.5, pids=32, memory="256m", tmpfs_size="64m"),
+    )
+    command = DockerSandbox(docker_binary="docker").command(request)
+    for expected in (
+        "--cpus=0.5",
+        "--pids-limit=32",
+        "--memory=256m",
+        "--tmpfs=/tmp:rw,noexec,nosuid,size=64m",
+    ):
+        prefix = expected.split("=")[0] + "="
+        assert [flag for flag in command if flag.startswith(prefix)] == [expected]
+
+
+@pytest.mark.parametrize("field", ["cpus", "pids", "memory", "tmpfs_size"])
+def test_invalid_sandbox_limits_rejected_before_dispatch(tmp_path: Path, field: str) -> None:
+    with pytest.raises(ValidationError) as caught:
+        SandboxRequest.model_validate(
+            {
+                "image": "astra:test",
+                "argv": ["python"],
+                "workspace": tmp_path,
+                "limits": {field: 0 if field in ("cpus", "pids") else "0m"},
+            }
+        )
+    assert caught.value.errors()[0]["loc"] == ("limits", field)
 
 
 def test_docker_sandbox_passes_stdin_to_runner(tmp_path: Path) -> None:
