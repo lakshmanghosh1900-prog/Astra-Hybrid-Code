@@ -32,7 +32,7 @@ from astra_coder.service import TaskService
 from astra_coder.worker import TaskWorker
 from r04_clients import principal
 from stage13_compose import docker_client, run_compose
-from stage13_fixtures import TOKENS, build_stage13_fixture
+from stage13_fixtures import TOKENS, build_stage13_fixture, stage13_settings
 from test_orchestrator import orchestrator
 
 
@@ -615,6 +615,18 @@ def test_cost_report_aggregates_signed_cost_events_without_signatures(
     assert report.models[0].model == "qwen2.5-coder"
     assert "signature" not in report.model_dump_json()
     assert "must-not-leak" not in report.model_dump_json()
+
+    viewer = principal(actor_id="viewer", role="viewer")
+    with pytest.raises(ControlPlaneError, match="role 'viewer' is not permitted for cost:report"):
+        control.cost_report(viewer, rea_root)
+
+    other_store = tmp_path / "other-store"
+    other_store.mkdir()
+    other = _control(stage13_settings(other_store, rea_root))
+    isolated = other.cost_report(reviewer, rea_root)
+    assert isolated.records == isolated.total_tokens == 0
+    assert not isolated.models
+    assert control.cost_report(reviewer, rea_root) == report
 
 
 def test_cost_report_reads_stage11_capture_ledger(
