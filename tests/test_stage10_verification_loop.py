@@ -30,6 +30,37 @@ PLAN = Plan("src/candidate.py", hashlib.sha256(b"old").hexdigest(), "value = 42"
 FIXTURES = {"check.py": 'from src.candidate import value\nassert value == 42, "value must be 42"\n'}
 
 
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "skipped"])
+def test_w3_g03_incomplete_tests_block_success(loop, missing):
+    from astra_coder.verification import (
+        SubprocessVerificationRunner,
+        VerificationEngine,
+        VerificationIncomplete,
+    )
+
+    engine = VerificationEngine(SubprocessVerificationRunner(), loop.gates)
+    output = "1 passed" if missing else "1 passed, 1 skipped"
+    (loop.root / "check.py").write_text(f"print({output!r})")
+    summary = engine.run(loop.root)
+    assert summary.gates[0].exit_code == 0
+    if missing:
+        engine.require_success(summary)
+        summary = summary.model_copy(update={"gates": ()})
+    assert not summary.passed
+    with pytest.raises(VerificationIncomplete):
+        engine.require_success(summary)
+
+
+def test_w3_g04_verified_digest_rejects_changed_candidate(loop):
+    evidence = loop.verify(PLAN, PLAN.replacement, FIXTURES)
+    assert evidence.passed
+    loop.authenticate(evidence, PLAN.replacement, 0)
+    changed = "value = 43"
+    assert evidence.code_sha256 != hashlib.sha256(changed.encode()).hexdigest()
+    with pytest.raises(PermissionError, match="tampered"):
+        loop.authenticate(evidence, changed, 0)
+
+
 def test_w3_mutation(loop):
     assert not loop.verify(
         PLAN, "value = 42", {"check.py": "open('src/candidate.py','w').close()"}

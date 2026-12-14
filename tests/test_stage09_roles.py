@@ -31,6 +31,17 @@ def test_builder_cannot_verify(tmp_path):
         workflow.run(plan, editor=str, tests=str, reviewer=lambda *_: True, repair=lambda *_: "new")
 
 
+@pytest.mark.parametrize("approver", ["human", " Stage09-Editor "])
+def test_w3_g01_editor_cannot_review_or_approve(tmp_path, approver):
+    workflow = RoleWorkflow(tmp_path / "repo", tmp_path / "audit.json", approver)
+    plan = Plan("src/example.py", hashlib.sha256(b"old").hexdigest(), "new")
+    reviewer = str if approver == "human" else bool
+    reason = "reviewer transport" if approver == "human" else "independent authority"
+    with pytest.raises(PermissionError, match=reason):
+        workflow.run(plan, editor=str, reviewer=reviewer, tests=len, repair=repr)
+    assert workflow.state == "architect"
+
+
 def test_retry_bound(tmp_path):
     with pytest.raises(ValueError):
         RoleWorkflow(tmp_path / "repo", tmp_path / "audit.jsonl", "human", 4)

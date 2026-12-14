@@ -184,6 +184,37 @@ def test_rea_gate_blocks_without_valid_signature_and_allows_with_valid_signature
     assert allowed.blocking_reasons == []
 
 
+@pytest.mark.parametrize("missing", [True, False], ids=["missing", "changed"])
+def test_w3_g05_receipt_required(loop_receipt: dict[str, Any], missing: bool) -> None:
+    from astra_coder.rea.receipt import execution_receipt_digest, verify_execution_receipt
+
+    digest = execution_receipt_digest(loop_receipt)
+    assert verify_execution_receipt(loop_receipt, digest)
+    invalid = {} if missing else {**loop_receipt, "receipt_id": "another-receipt"}
+    assert not verify_execution_receipt(invalid, digest)
+
+
+@pytest.fixture
+def loop_receipt() -> dict[str, Any]:
+    sample_hash = "a" * 64
+    return build_execution_receipt(
+        receipt_id="rcpt-001",
+        receipt_kind="EXECUTION",
+        license_reference="SPDX:Apache-2.0",
+        resolution_status="RESOLVED",
+        resolved_target="spdx://Apache-2.0",
+        digest_status="VERIFIED",
+        actual_sha256=sample_hash,
+        expected_sha256=sample_hash,
+        decision="ALLOW",
+        authority="human-approver-1",
+        anchor_ref="anchor://stage05b/001",
+        signed=True,
+        key_id="key-ed25519-01",
+        recorded_at_utc="2026-11-19T15:00:00Z",
+    )
+
+
 def test_missing_receipt_rejected():
     from astra_coder.rea.receipt import verify_execution_receipt
 

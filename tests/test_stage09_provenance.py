@@ -8,6 +8,34 @@ from astra_coder.role_review import IndependentReviewer
 from astra_coder.role_signing import SignedCode, SignedPlan
 
 
+def test_w3_g02_builder_pass_string_is_not_verified(tmp_path, monkeypatch):
+    import hashlib
+    from types import SimpleNamespace
+
+    from astra_coder.role_workflow import Plan, RoleWorkflow
+
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    target = root / "src/example.py"
+    target.write_bytes(b"old")
+    monkeypatch.setattr(
+        "astra_coder.role_workflow.require_stage05b_execution",
+        lambda **kw: SimpleNamespace(allowed=True, evaluated_at_utc="2026-12-13T00:00:00Z"),
+    )
+    workflow = RoleWorkflow(root, tmp_path / "audit.json", "human", 0)
+    plan = Plan("src/example.py", hashlib.sha256(b"old").hexdigest(), "answer = 42")
+    with pytest.raises(PermissionError, match="repair budget exhausted"):
+        workflow.run(
+            plan,
+            editor=lambda p: p.replacement,
+            reviewer=lambda *_: True,
+            tests=lambda _: "PASS",
+            repair=lambda *_: pytest.fail("unexpected repair"),
+        )
+    assert workflow.state == "failed"
+    assert target.read_bytes() == b"old"
+
+
 def test_same_signing_key_denied():
     key = Ed25519PrivateKey.generate()
     plan = SignedPlan.sign(json.dumps({"replacement": "answer = 42"}), key)
