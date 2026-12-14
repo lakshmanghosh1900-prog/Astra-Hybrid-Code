@@ -16,6 +16,19 @@
     "signature"
   ],
   "properties": {
+    "requirement_outcomes": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["requirement_id", "gate", "status", "evidence_hash"],
+        "properties": {
+          "requirement_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"},
+          "gate": {"enum": ["tests", "lint", "typecheck", "semgrep", "gitleaks"]},
+          "status": {"enum": ["passed", "failed", "unavailable", "timed_out"]},
+          "evidence_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        }
+      }
+    },
     "receipt_id": {
       "type": "string",
       "minLength": 1

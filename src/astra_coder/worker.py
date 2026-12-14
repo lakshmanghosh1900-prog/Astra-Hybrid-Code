@@ -507,6 +507,7 @@ class TaskWorker:
             status,
             {
                 "state": result.task.state.value,
+                **result.report().model_dump(),
                 "verification_hash": (
                     result.verification.evidence_hash if result.verification is not None else None
                 ),

@@ -1566,3 +1566,19 @@ def test_malformed_key_entry_denies_with_diagnostic(
     result = _run_gate(root)
     assert result.allowed is False
     assert any("missing public_key_pem" in r for r in result.blocking_reasons)
+
+
+def test_w3_g09_allow_requires_verified_outcomes(loop_receipt: dict[str, Any]) -> None:
+    from astra_coder.rea.receipt import execution_receipt_digest, verify_execution_receipt
+
+    row = {
+        "requirement_id": "PRD-1",
+        "gate": "tests",
+        "status": "passed",
+        "evidence_hash": "a" * 64,
+    }
+    loop_receipt["requirement_outcomes"] = [row]
+    assert verify_execution_receipt(loop_receipt, execution_receipt_digest(loop_receipt))
+    for status in ("failed", "unavailable", "timed_out"):
+        row["status"] = status
+        assert not verify_execution_receipt(loop_receipt, execution_receipt_digest(loop_receipt))

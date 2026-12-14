@@ -20,7 +20,7 @@ from .rea.receipt import (
     verify_execution_receipt,
 )
 from .role_capabilities import role_context
-from .role_workflow import Plan
+from .role_workflow import Plan, workspace_digest
 from .verification import GateSpec, SubprocessVerificationRunner, VerificationEngine
 
 
@@ -47,7 +47,14 @@ class ClosedLoopVerification:
     """
 
     def __init__(
-        self, root: Path, audit: Path, approver: str, gates: tuple[GateSpec, ...], repairs: int = 3
+        self,
+        root: Path,
+        audit: Path,
+        approver: str,
+        gates: tuple[GateSpec, ...],
+        repairs: int = 3,
+        *,
+        mandatory_requirements: tuple[str, ...] = (),
     ):
         if type(repairs) is not int or not 0 <= repairs <= 3 or not gates:
             raise ValueError("invalid verification policy")
@@ -55,7 +62,9 @@ class ClosedLoopVerification:
         if self.audit.is_relative_to(self.root):
             raise PermissionError("external audit required")
         self.approver, self.gates, self.repairs = approver, gates, repairs
+        self.mandatory_requirements = mandatory_requirements
         self._key = secrets.token_bytes(32)
+        self._fixtures: Mapping[str, str] = {}
         self._operation = uuid.uuid4().hex
 
     def _signature(self, evidence: AttemptEvidence) -> str:
@@ -65,6 +74,16 @@ class ClosedLoopVerification:
             self._key, json.dumps(payload, sort_keys=True).encode(), hashlib.sha256
         ).hexdigest()
 
+    def _inputs(self) -> str:
+        return VerificationEngine._hash(
+            [
+                workspace_digest(self.root),
+                dict(self._fixtures),
+                self.mandatory_requirements,
+                [g.model_dump(mode="json") for g in self.gates],
+            ]
+        )
+
     def authenticate(self, evidence: AttemptEvidence, code: str, attempt: int) -> None:
         if (
             evidence.operation != self._operation
@@ -73,6 +92,8 @@ class ClosedLoopVerification:
             or not hmac.compare_digest(evidence.signature, self._signature(evidence))
         ):
             raise PermissionError("tampered verification evidence")
+        if json.loads(evidence.output)["binding"]["inputs"] != self._inputs():
+            raise PermissionError("stale workspace or input manifest")
 
     def _gate(self, role: str) -> None:
         result = require_stage05b_execution(
@@ -104,6 +125,8 @@ class ClosedLoopVerification:
     ) -> AttemptEvidence:
         plan.validate()
         self._gate("reviewer")
+        self._fixtures = fixtures
+        inputs = self._inputs()
         manifest_path = self.root / "rea-input-manifest.json"
         manifest = json.loads(manifest_path.read_bytes())
         if (
@@ -129,12 +152,17 @@ class ClosedLoopVerification:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(code, encoding="utf-8")
             before = {p: p.read_bytes() for p in workspace.rglob("*") if p.is_file()}
-            summary = VerificationEngine(SubprocessVerificationRunner(), self.gates).run(workspace)
+            summary = VerificationEngine(
+                SubprocessVerificationRunner(),
+                self.gates,
+                mandatory_requirements=self.mandatory_requirements,
+            ).run(workspace)
             unchanged = all(
                 not p.is_symlink() and p.is_file() and p.read_bytes() == b
                 for p, b in before.items()
             )
             binding = {
+                "inputs": inputs,
                 "rea_manifest": manifest_hash,
                 "manifest": VerificationEngine._hash(
                     [
@@ -169,6 +197,12 @@ class ClosedLoopVerification:
                 signed=False,
                 key_id=None,
             )
+            if inputs != self._inputs():
+                raise PermissionError("stale workspace or input manifest")
+            if summary.requirement_outcomes:
+                receipt["requirement_outcomes"] = [
+                    row.model_dump(mode="json") for row in summary.requirement_outcomes
+                ]
             output = json.dumps({"binding": binding, "receipt": receipt}, sort_keys=True)
         evidence = AttemptEvidence(
             self._operation, attempt, hashlib.sha256(code.encode()).hexdigest(), output, passed, ""
@@ -194,6 +228,8 @@ class ClosedLoopVerification:
         snapshot = dict(fixtures)
         for attempt in range(self.repairs + 1):
             evidence = self.verify(plan, code, snapshot, attempt)
+            if dict(fixtures) != snapshot:
+                raise PermissionError("stale fixture inputs")
             self.authenticate(evidence, code, attempt)
             record = json.loads(evidence.output)
             receipt = record["receipt"]

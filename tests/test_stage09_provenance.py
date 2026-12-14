@@ -75,3 +75,101 @@ def test_editor_globals_do_not_reach_reviewer(monkeypatch):
     monkeypatch.setattr(signing.SignedCode, "verify", lambda *args: None)
     reviewer = IndependentReviewer(architect.public_key(), editor.public_key())
     assert not reviewer.verify(plan, code)
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_w3_g08_worker_cli_api_hybrid_reports(tmp_path, success):
+    import sys
+    from types import SimpleNamespace
+
+    from astra_coder.agents import ReviewResult
+    from astra_coder.control_plane import Stage13ControlPlane
+    from astra_coder.hybrid_enterprise import ExecutionDecision
+    from astra_coder.orchestrator import OrchestrationResult
+    from astra_coder.runtime import Task, TaskState
+    from astra_coder.verification import (
+        GateName,
+        GateSpec,
+        SubprocessVerificationRunner,
+        VerificationEngine,
+    )
+
+    gate = GateSpec(
+        name=GateName.TESTS, argv=(sys.executable, "-c", f"raise SystemExit({int(not success)})")
+    )
+    summary = VerificationEngine(SubprocessVerificationRunner(), (gate,)).run(tmp_path)
+    task = Task(
+        prompt="check",
+        repo_path=str(tmp_path),
+        state=TaskState.SUCCEEDED if success else TaskState.FAILED,
+    )
+    result = OrchestrationResult(
+        task=task, verification=summary, review=ReviewResult(accepted=success, reason="review")
+    )
+    payload = result.model_dump(mode="json")
+    store = SimpleNamespace(get_execution_result=lambda _: payload)
+    plane = SimpleNamespace(service=SimpleNamespace(store=store))
+    hybrid = ExecutionDecision(
+        "COMPLETED" if success else "CONSUMED_FAILED", postimage_sha256=summary.evidence_hash
+    )
+    expected = "PASS" if success else "BLOCKED"
+    assert hybrid.report() == result.report()
+    for model in (None, "api"):
+        view = Stage13ControlPlane.task_view(plane, task, model)
+        assert view.verification_status == expected
+        assert view.provenance_sha256 == summary.evidence_hash
+    payload["verification"]["evidence_hash"] = "bad"
+    assert Stage13ControlPlane.task_view(plane, task).verification_status == "BLOCKED"
+
+
+@pytest.mark.parametrize("mapped", [True, False])
+def test_w3_g09_worker_to_api_and_cli(tmp_path, monkeypatch, mapped):
+    from fastapi.testclient import TestClient
+    from typer.testing import CliRunner
+
+    from astra_coder import cli, worker_main
+    from astra_coder.api import create_app
+    from astra_coder.persistence import AuditLog
+    from astra_coder.worker import TaskWorker
+    from stage13_fixtures import TOKENS, build_stage13_fixture
+    from test_orchestrator import orchestrator
+
+    settings, rea_root, repo = build_stage13_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    auth = "Bearer " + next(k for k, v in TOKENS.items() if v["role"] == "admin")
+    monkeypatch.setenv("ASTRA_AUTHORIZATION", auth)
+    with TestClient(create_app(settings=settings), headers={"Authorization": auth}) as client:
+        created = client.post(
+            "/api/v1/tasks", json={"prompt": "verify requirements", "repo_path": str(repo)}
+        )
+        assert created.status_code == 201
+        identifier = created.json()["id"]
+        binding = client.get(f"/tasks/{identifier}/binding/request_execution").json()["binding"]
+        assert (
+            client.post(
+                f"/tasks/{identifier}/execute", headers={"X-Astra-Binding": binding}
+            ).status_code
+            == 202
+        )
+        store = worker_main.build_worker_store(settings)
+        host = orchestrator()
+        host.verifier.mandatory_requirements = ("PRD-1",)
+        if mapped:
+            host.verifier.gates = (
+                host.verifier.gates[0].model_copy(update={"requirement_ids": ("PRD-1",)}),
+            )
+        worker = TaskWorker(lambda _: host, lambda _: repo, store=store, audit=AuditLog(store))
+        result = worker.run_next(lambda _: "verify requirements")
+        assert result is not None
+        api = client.get(f"/api/v1/tasks/{identifier}").json()
+        status = CliRunner().invoke(
+            cli.app, ["task", "status", identifier, "--rea-root", str(rea_root), "--json"]
+        )
+        assert status.exit_code == 0
+        command = json.loads(status.stdout.strip().splitlines()[-1])
+        expected = "PASS" if mapped else "BLOCKED"
+        assert result.report().verification_status == expected
+        for name, value in result.report().model_dump().items():
+            assert api[name] == command[name] == value
+        if not mapped:
+            assert not (repo / "generated.txt").exists()

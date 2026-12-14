@@ -132,3 +132,54 @@ def test_rea_denial_prevents_execution(loop, monkeypatch):
     )
     with pytest.raises(PermissionError, match="REA"):
         loop.verify(PLAN, "value = 42", FIXTURES)
+
+
+@pytest.mark.parametrize("name", ["rea-input-manifest.json", "support.py"])
+def test_w3_g07_stale_inputs(loop, name):
+    evidence = loop.verify(PLAN, PLAN.replacement, FIXTURES)
+    loop.authenticate(evidence, PLAN.replacement, 0)
+    with (loop.root / name).open("ab") as stream:
+        stream.write(b" ")
+    with pytest.raises(PermissionError, match="stale"):
+        loop.authenticate(evidence, PLAN.replacement, 0)
+
+
+@pytest.mark.parametrize("mapped", [(), ("REQ-1", "REQ-1"), ("OTHER",)])
+def test_w3_g06_invalid_mapping_blocks_execution(loop, mapped):
+    from astra_coder.verification import VerificationIncomplete
+
+    loop.mandatory_requirements = ("REQ-1",)
+    loop.gates = (loop.gates[0].model_copy(update={"requirement_ids": mapped}),)
+    with pytest.raises(VerificationIncomplete, match="mapping"):
+        loop.verify(PLAN, PLAN.replacement, FIXTURES)
+
+
+@pytest.mark.parametrize("value", [42, 0])
+def test_w3_g06_recorded_requirement_outcomes(loop, value):
+    import json
+
+    from astra_coder.rea.receipt import execution_receipt_digest, verify_execution_receipt
+
+    loop.mandatory_requirements = ("B", "A")
+    loop.gates = (loop.gates[0].model_copy(update={"requirement_ids": ("A", "B")}),)
+    evidence = loop.verify(PLAN, f"value = {value}", FIXTURES)
+    loop.authenticate(evidence, f"value = {value}", 0)
+    record = json.loads(evidence.output)
+    receipt = record["receipt"]
+    assert verify_execution_receipt(receipt, execution_receipt_digest(receipt))
+    rows = receipt["requirement_outcomes"]
+    assert [row["requirement_id"] for row in rows] == ["A", "B"]
+    assert evidence.passed is (value == 42)
+    assert all(
+        row["status"] == ("passed" if value == 42 else "failed")
+        and row["evidence_hash"] == record["binding"]["gates"][0]["evidence_hash"]
+        for row in rows
+    )
+
+
+def test_w3_g07_changed_fixture_invalidates_receipt(loop):
+    fixtures = dict(FIXTURES)
+    evidence = loop.verify(PLAN, PLAN.replacement, fixtures)
+    fixtures["check.py"] = "pass"
+    with pytest.raises(PermissionError, match="stale"):
+        loop.authenticate(evidence, PLAN.replacement, 0)

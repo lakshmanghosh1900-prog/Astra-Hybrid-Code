@@ -193,6 +193,14 @@ def verify_execution_receipt(
             expires_at_utc=handle["expires_at_utc"],
             handle_id=handle["handle_id"],
         )
+        if "requirement_outcomes" in receipt:
+            rows = receipt["requirement_outcomes"]
+            ids = [row["requirement_id"] for row in rows]
+            if ids != sorted(set(ids)) or (
+                decision["decision"] == "ALLOW" and any(row["status"] != "passed" for row in rows)
+            ):
+                return False
+            rebuilt["requirement_outcomes"] = rows
         if execution_receipt_digest(rebuilt) != execution_receipt_digest(receipt):
             return False
         if not schema_valid(receipt, "execution-receipt"):

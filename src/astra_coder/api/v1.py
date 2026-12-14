@@ -95,16 +95,17 @@ def add_v1_routes(
             tasks = get_control_plane().list_tasks(actor, settings.repo_root)
         except ControlPlaneError as exc:
             raise _http_error(exc) from exc
-        return [TaskView.from_task(task, settings.default_model) for task in tasks]
+        return [get_control_plane().task_view(task, settings.default_model) for task in tasks]
 
     @api.get("/api/v1/tasks/{task_id}", response_model=TaskView)
     def task_status(task_id: UUID, authorization: str | None = Header(default=None)) -> TaskView:
         actor = actor_from_authorization(authorization)
         try:
-            task = get_control_plane().get_task(actor, task_id, settings.repo_root)
+            plane = get_control_plane()
+            task = plane.get_task(actor, task_id, settings.repo_root)
         except ControlPlaneError as exc:
             raise _http_error(exc) from exc
-        return TaskView.from_task(task, settings.default_model)
+        return plane.task_view(task, settings.default_model)
 
     @api.post("/api/v1/tasks/{task_id}/{operation}")
     def dashboard_action(

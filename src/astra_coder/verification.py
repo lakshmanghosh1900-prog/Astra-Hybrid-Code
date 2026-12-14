@@ -32,11 +32,20 @@ class GateStatus(StrEnum):
     TIMED_OUT = "timed_out"
 
 
+class RequirementOutcome(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    requirement_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+    gate: GateName
+    status: GateStatus
+    evidence_hash: str = Field(pattern="^[a-f0-9]{64}$")
+
+
 class GateSpec(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     name: GateName
     argv: tuple[str, ...] = Field(min_length=1)
+    requirement_ids: tuple[str, ...] = ()
     timeout_seconds: float = Field(default=600.0, gt=0, le=3_600)
 
 
@@ -68,7 +77,21 @@ class VerificationSummary(BaseModel):
     workspace: str
     gates: tuple[GateResult, ...]
     evidence_hash: str
+    requirement_outcomes: tuple[RequirementOutcome, ...] = ()
+    mandatory_requirements: tuple[str, ...] = ()
     required_gates: tuple[GateName, ...] = tuple(GateName)
+
+    def digest(self) -> str:
+        hashes = [g.evidence_hash for g in self.gates]
+        if not self.requirement_outcomes and not self.mandatory_requirements:
+            return VerificationEngine._hash(hashes)
+        return VerificationEngine._hash(
+            [
+                hashes,
+                self.mandatory_requirements,
+                [r.model_dump(mode="json") for r in self.requirement_outcomes],
+            ]
+        )
 
     @property
     def passed(self) -> bool:
@@ -89,8 +112,15 @@ class VerificationSummary(BaseModel):
                 )
                 for g in self.gates
             )
-            and self.evidence_hash
-            == VerificationEngine._hash([g.evidence_hash for g in self.gates])
+            and self.evidence_hash == self.digest()
+            and tuple(r.requirement_id for r in self.requirement_outcomes)
+            == self.mandatory_requirements
+            and len(set(self.mandatory_requirements)) == len(self.mandatory_requirements)
+            and all(
+                r.status is GateStatus.PASSED
+                and any(g.name == r.gate and g.evidence_hash == r.evidence_hash for g in self.gates)
+                for r in self.requirement_outcomes
+            )
         )
 
     @property
@@ -149,14 +179,45 @@ class VerificationIncomplete(RuntimeError):
 
 class VerificationEngine:
     def __init__(
-        self, runner: VerificationRunner | None = None, gates: tuple[GateSpec, ...] | None = None
+        self,
+        runner: VerificationRunner | None = None,
+        gates: tuple[GateSpec, ...] | None = None,
+        *,
+        mandatory_requirements: tuple[str, ...] = (),
     ) -> None:
+        self.mandatory_requirements = tuple(sorted(mandatory_requirements))
         self.runner = runner or UnavailableRunner()
         self.gates = default_gates() if gates is None else gates
         if not self.gates:
             raise ValueError("empty verification profile")
 
+    def validate_requirements(self) -> None:
+        mapped = [i for spec in self.gates for i in spec.requirement_ids]
+        if (
+            tuple(sorted(mapped)) != self.mandatory_requirements
+            or len(set(mapped)) != len(mapped)
+            or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", i) for i in mapped)
+        ):
+            raise VerificationIncomplete("missing or ambiguous mandatory requirement mapping")
+
+    def outcomes(self, results: Sequence[GateResult]) -> tuple[RequirementOutcome, ...]:
+        mapping = {
+            i: result
+            for spec, result in zip(self.gates, results, strict=True)
+            for i in spec.requirement_ids
+        }
+        return tuple(
+            RequirementOutcome(
+                requirement_id=i,
+                gate=mapping[i].name,
+                status=mapping[i].status,
+                evidence_hash=mapping[i].evidence_hash,
+            )
+            for i in self.mandatory_requirements
+        )
+
     def run(self, workspace: str | Path) -> VerificationSummary:
+        self.validate_requirements()
         root = Path(workspace).resolve()
         if not root.is_dir():
             raise ValueError("verification workspace must be a directory")
@@ -202,13 +263,15 @@ class VerificationEngine:
                     evidence_hash=evidence_hash,
                 )
             )
-        overall = self._hash([result.evidence_hash for result in results])
         summary = VerificationSummary(
             workspace=str(root),
             gates=tuple(results),
-            evidence_hash=overall,
+            evidence_hash="",
+            mandatory_requirements=self.mandatory_requirements,
+            requirement_outcomes=self.outcomes(results),
             required_gates=tuple(spec.name for spec in self.gates),
         )
+        summary = summary.model_copy(update={"evidence_hash": summary.digest()})
         from .rea.receipt import append_audit_event
 
         append_audit_event(
@@ -230,6 +293,12 @@ class VerificationEngine:
             (s.name, s.argv) for s in self.gates
         ):
             raise VerificationIncomplete("verification profile does not match required gates")
+        self.validate_requirements()
+        if (
+            summary.mandatory_requirements != self.mandatory_requirements
+            or summary.requirement_outcomes != self.outcomes(summary.gates)
+        ):
+            raise VerificationIncomplete("mandatory requirement profile mismatch")
         if not summary.passed:
             detail = ", ".join(
                 f"{gate.name}={gate.status}" for gate in summary.failed_or_unavailable
@@ -257,3 +326,15 @@ class VerificationEngine:
     def _hash(value: object) -> str:
         encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
+
+
+class VerificationReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    verification_status: str
+    provenance_sha256: str | None
+
+    @classmethod
+    def resolve(cls, completed: bool, rejected: bool, digest: str | None) -> VerificationReport:
+        valid = digest if digest and re.fullmatch("[a-f0-9]{64}", digest) else None
+        status = "BLOCKED" if rejected else "PASS" if completed and valid else "NOT VERIFIED"
+        return cls(verification_status=status, provenance_sha256=valid)

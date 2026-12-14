@@ -24,6 +24,7 @@ from .audit_ledger import AuditLedger, LedgerError
 from .auth import AuthenticationError, require_authenticated
 from .config import Settings, load_settings
 from .free_cascade import build_free_cascade_gateway
+from .orchestrator import OrchestrationResult
 from .persistence import AuditLog, StateStore
 from .policy import Actor, PolicyConfig, PolicyEngine
 from .rea.gate import ReaGateResult, enforce_rea_gate
@@ -95,6 +96,8 @@ class TaskPlan(BaseModel):
 
 
 class TaskView(BaseModel):
+    verification_status: str = "NOT VERIFIED"
+    provenance_sha256: str | None = None
     model: str | None = None
     max_tokens: int
     id: UUID
@@ -110,6 +113,7 @@ class TaskView(BaseModel):
     @classmethod
     def from_task(cls, task: Task, model: str | None = None) -> TaskView:
         return cls(
+            verification_status="BLOCKED" if task.state in TERMINAL_STATES else "NOT VERIFIED",
             model=model,
             max_tokens=task.limits.max_tokens,
             id=task.id,
@@ -321,6 +325,21 @@ class Stage13ControlPlane:
         self._rea_guard(actor, TASK_STATUS, self._rea_root_for(task, rea_root))
         return task
 
+    def task_view(self, task: Task, model: str | None = None) -> TaskView:
+        view = TaskView.from_task(task, model)
+        if task.state not in TERMINAL_STATES:
+            return view
+        payload = self.service.store.get_execution_result(task.id)
+        if payload is None:
+            return view
+        try:
+            result = OrchestrationResult.model_validate(payload)
+            if result.task.id != task.id or result.task.state != task.state:
+                return view
+            return view.model_copy(update=result.report().model_dump())
+        except ValueError:
+            return view
+
     def list_tasks(self, actor: Actor, rea_root: str | Path | None = None) -> tuple[Task, ...]:
         self.authorize(actor, TASK_STATUS)
         try:
@@ -488,6 +507,11 @@ class Stage13ControlPlane:
         for event in audit_events:
             occurred = _aware(event.occurred_at)
             name = _event_name(event.action, event.decision)
+            if (
+                event.action == "worker_completed"
+                and event.metadata.get("verification_status") != "PASS"
+            ):
+                name = "verification_failed"
             merged.append(
                 (
                     occurred,

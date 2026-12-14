@@ -83,3 +83,30 @@ def test_review_repair_and_durable_apply(tmp_path, monkeypatch, failures):
         workflow.run(plan, **kwargs)
         assert target.read_text() == "new"
         assert workflow.state == "complete"
+
+
+def test_w3_g07_workspace_change_prevents_apply(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    target = root / "src/example.py"
+    target.write_bytes(b"old")
+    workflow = RoleWorkflow(root, tmp_path / "audit.json", "human")
+    monkeypatch.setattr(
+        "astra_coder.role_workflow.require_stage05b_execution",
+        lambda **kw: SimpleNamespace(allowed=True, evaluated_at_utc="2026-12-13T00:00:00Z"),
+    )
+
+    def tests(code):
+        (root / "dependency.py").write_text("changed")
+        return True
+
+    with pytest.raises(PermissionError, match="stale workspace"):
+        workflow.run(
+            Plan("src/example.py", hashlib.sha256(b"old").hexdigest(), "new"),
+            editor=lambda p: p.replacement,
+            reviewer=lambda *_: True,
+            tests=tests,
+            repair=lambda *_: "new",
+        )
+    assert workflow.state == "failed"
+    assert target.read_bytes() == b"old"

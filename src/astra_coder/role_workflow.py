@@ -44,6 +44,27 @@ class Plan:
             raise PermissionError("invalid declarative plan")
 
 
+def workspace_digest(root: Path) -> str:
+    """Bind review to the worktree, including the exact input manifest bytes."""
+    entries = []
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        if relative.parts[0] == ".git":
+            continue
+        if path.is_symlink() or not (path.is_dir() or path.is_file()):
+            raise PermissionError("unsupported workspace entry")
+        if path.is_file():
+            with path.open("rb") as stream:
+                entries.append(
+                    (
+                        relative.as_posix(),
+                        path.stat().st_mode,
+                        hashlib.file_digest(stream, "sha256").hexdigest(),
+                    )
+                )
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+
+
 class RoleWorkflow:
     """Callbacks are trusted host adapters, never model supplied Python.
 
@@ -100,7 +121,7 @@ class RoleWorkflow:
             actor_type="SYSTEM_VERIFIER",
             actor_identity=f"stage09-{role}",
             authorization_id=None,
-            decision="APPROVED",
+            decision="REJECTED" if destination == "failed" else "APPROVED",
             evidence_reference=hashlib.sha256(
                 f"{role}:{destination}:{evidence}".encode()
             ).hexdigest(),
@@ -134,6 +155,7 @@ class RoleWorkflow:
         ):
             raise PermissionError("independent reviewer transport required")
         target = contained(self.root, plan.target)
+        baseline = workspace_digest(self.root)
         original = target.read_bytes()
         if hashlib.sha256(original).hexdigest() != plan.expected_sha256:
             raise PermissionError("stale preimage")
@@ -153,9 +175,16 @@ class RoleWorkflow:
             if code != plan.replacement:
                 reviewed = False
             tested = tests(code)
+            if workspace_digest(self.root) != baseline:
+                self._transition("reviewer", "failed", code)
+                raise PermissionError("stale workspace review")
             if reviewed is True and tested is True:
-                self._transition("reviewer", "apply", code)
-                if contained(self.root, plan.target) != target or target.read_bytes() != original:
+                self._transition("reviewer", "apply", baseline + code)
+                if (
+                    workspace_digest(self.root) != baseline
+                    or contained(self.root, plan.target) != target
+                    or target.read_bytes() != original
+                ):
                     raise PermissionError("preimage changed")
                 DurableFiles().replace(target, code.encode())
                 self._transition("apply", "complete", code)

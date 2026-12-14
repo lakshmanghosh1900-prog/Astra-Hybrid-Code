@@ -93,7 +93,10 @@ def output_view(value: TaskView, as_json: bool) -> None:
     if as_json:
         typer.echo(value.model_dump_json())
     else:
-        typer.echo(f"{value.id} {value.state} risk={value.risk}")
+        typer.echo(
+            f"{value.id} {value.state} risk={value.risk} "
+            f"verification={value.verification_status} provenance={value.provenance_sha256 or '-'}"
+        )
 
 
 @app.command()
@@ -294,10 +297,11 @@ def task_status(
 ) -> None:
     """Read a task only after authentication, RBAC, and REA inspection approval."""
     try:
-        current = stage13_control_plane().get_task(actor(), task_id, rea_root)
+        plane = stage13_control_plane()
+        current = plane.get_task(actor(), task_id, rea_root)
     except ControlPlaneError as exc:
         raise _control_error(exc) from exc
-    output_view(TaskView.from_task(current), as_json)
+    output_view(plane.task_view(current), as_json)
 
 
 @audit_app.command("verify")

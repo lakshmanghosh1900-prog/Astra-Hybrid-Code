@@ -20,6 +20,7 @@ from .policy import Actor
 from .rea.enforcement import require_stage05b_execution
 from .rea.receipt import append_audit_event
 from .tools import RunCommandInput
+from .verification import VerificationReport
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,11 @@ class ExecutionDecision:
     preimage_sha256: str = ""
     postimage_sha256: str = ""
 
+    def report(self) -> VerificationReport:
+        return VerificationReport.resolve(
+            self.status == "COMPLETED", self.status != "COMPLETED", self.postimage_sha256
+        )
+
 
 class CriticalRollbackError(PermissionError):
     pass
@@ -111,7 +117,14 @@ class HybridEnterpriseRunner:
     def _stamp(self) -> str:
         return self.clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    def _audit(self, envelope: ApprovalEnvelope, event: str, outcome: str) -> None:
+    def _audit(
+        self,
+        envelope: ApprovalEnvelope,
+        event: str,
+        outcome: str | VerificationReport,
+    ) -> None:
+        report = outcome if isinstance(outcome, VerificationReport) else None
+        approved = report.verification_status == "PASS" if report else outcome == "ok"
         append_audit_event(
             self.audit,
             event_id=f"{envelope.operation_id}:{event}",
@@ -119,8 +132,8 @@ class HybridEnterpriseRunner:
             actor_type="SYSTEM_VERIFIER",
             actor_identity="stage07-phase2",
             authorization_id=envelope.authorization_id,
-            decision="APPROVED" if outcome == "ok" else "REJECTED",
-            evidence_reference=envelope.operation_id,
+            decision="APPROVED" if approved else "REJECTED",
+            evidence_reference=report.model_dump_json() if report else envelope.operation_id,
             operation_id=envelope.operation_id,
             timestamp_utc=self._stamp(),
         )
@@ -241,13 +254,14 @@ class HybridEnterpriseRunner:
                     raise PermissionError("REA authority changed after apply")
                 if target.read_bytes() != updated:
                     raise PermissionError("postimage mismatch")
-                self._audit(envelope, "STAGE07_PHASE2_COMPLETED", "ok")
+                decision = ExecutionDecision(
+                    "COMPLETED", envelope.operation_id, envelope.preimage_sha256, postimage
+                )
+                self._audit(envelope, "STAGE07_PHASE2_COMPLETED", decision.report())
                 self.journal.append(
                     envelope, "CONSUMED_SUCCESS", "COMPLETED", self._stamp(), postimage
                 )
-                return ExecutionDecision(
-                    "COMPLETED", envelope.operation_id, envelope.preimage_sha256, postimage
-                )
+                return decision
             except Exception:
                 if applied:
                     try:
@@ -266,7 +280,11 @@ class HybridEnterpriseRunner:
                         self.durability.replace(target, recovered)
                         if target.read_bytes() != original:
                             raise PermissionError("rollback hash mismatch")
-                        self._audit(envelope, "STAGE07_PHASE2_ROLLED_BACK", "failed")
+                        self._audit(
+                            envelope,
+                            "STAGE07_PHASE2_ROLLED_BACK",
+                            ExecutionDecision("CONSUMED_FAILED").report(),
+                        )
                         self.journal.append(
                             envelope,
                             "CONSUMED_FAILED",

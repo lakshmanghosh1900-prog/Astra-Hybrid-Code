@@ -18,7 +18,7 @@ from .agents import (
 from .apply_journal import ApplyCoordinator
 from .runtime import TERMINAL_STATES, Task, TaskState, TaskStateMachine
 from .tools import ToolMesh, ToolResult, WritePatchInput
-from .verification import VerificationEngine, VerificationSummary
+from .verification import VerificationEngine, VerificationReport, VerificationSummary
 
 
 class OrchestrationBlocked(RuntimeError):
@@ -30,6 +30,18 @@ class OrchestrationResult(BaseModel):
     plan: Plan | None = None
     verification: VerificationSummary | None = None
     review: ReviewResult | None = None
+
+    def report(self) -> VerificationReport:
+        summary = self.verification
+        valid = bool(summary and summary.passed and self.review and self.review.accepted)
+        return VerificationReport.resolve(
+            self.task.state is TaskState.SUCCEEDED and valid,
+            self.task.state in TERMINAL_STATES
+            and (self.task.state is not TaskState.SUCCEEDED or not valid),
+            summary.evidence_hash
+            if summary and summary.digest() == summary.evidence_hash
+            else None,
+        )
 
 
 RepairHook = Callable[[Task, VerificationSummary], bool]
@@ -96,6 +108,7 @@ class TaskOrchestrator:
                 if self.apply_coordinator is not None
                 else None
             )
+            self.verifier.validate_requirements()
             plan = self.architect.plan(task, context)
             TaskStateMachine.transition(task, TaskState.PLANNED)
             if plan.requires_approval:
