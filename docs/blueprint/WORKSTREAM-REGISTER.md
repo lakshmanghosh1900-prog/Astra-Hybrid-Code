@@ -8,6 +8,21 @@
 
 Source: [ASTRA-CODER-V2.0-CONSOLIDATED.md](ASTRA-CODER-V2.0-CONSOLIDATED.md). Use [STAGE-CROSSWALK.md](STAGE-CROSSWALK.md) for namespace reconciliation.
 
+## V1 implementation evidence at 618e830, December 15, 2026
+
+| Stream | V1 record | Evidence |
+| --- | --- | --- |
+| W1 | Dependency analysis implemented | b586ff7 |
+| W2 | WAL, cost isolation and resource controls implemented | ca51273, d3a4a46, cfeb5bd |
+| W3 | Review, receipts and traceability implemented | 5524dcf, afe4b5c, b07ca83 |
+| W4 | Trajectory validation implemented | fc26771 |
+| W5 | Scoped memory implemented | 618e830 |
+| W6 | Budget and cache controls implemented | 2a09728 |
+| W7 | Local baseline closed | [Reconciliation](../../reports/w7-reconciliation-2026-12-14.md). P0-05 remains open. |
+| W8 | Recovery and rollback implemented | 289badb |
+
+Stage 16 remains open. The following table tracks independent V2 review. W9 remains planned.
+
 ## Preserved priority and audit scope
 
 `W7 -> W2 -> W3 -> W8 -> W6 -> W4 -> W1 -> W5` (+ additive `W9`)

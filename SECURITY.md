@@ -21,8 +21,8 @@ Astra Coder is a local-first coding-agent control plane. Model output, repositor
 Docker is defense in depth, not a proof against a compromised host kernel, malicious daemon, privileged operator, or unsafe image. Release deployments must pin trusted image digests, isolate the Docker daemon, use dedicated hosts or stronger sandbox providers where required, and restrict mounts.
 
 The dashboard runs the Next server runtime so its server-side session and API
-proxy are available. It is pinned to Next.js 15.5.28 and the current production
-dependency audit reports zero high/critical vulnerabilities. Keep the dashboard
+proxy are available. The lockfile pins Next.js 15.5.29. Stage 16 requires
+current dependency audit evidence. Keep the dashboard
 behind the same controlled-machine and authentication boundaries as the API.
 
 The current environment used for development did not provide Python 3.12, Docker, Semgrep, or gitleaks, so those gates are recorded as unavailable rather than silently passed.
