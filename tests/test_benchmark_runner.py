@@ -30,6 +30,20 @@ def test_worker_repairs_and_refuses(tmp_path: Path) -> None:
         runner.Trajectory.model_validate_json(line) for line in audit.read_text().splitlines()
     ]
     assert records == [row.trajectory for row in results]
+    first = records[0]
+    assert (
+        runner.Trajectory.read_verified(first.model_dump_json(), expected_sha256=first.sha256)
+        == first
+    )
+    changed = first.model_copy(update={"task_id": "B999"})
+    changed = changed.model_copy(update={"sha256": changed.digest()})
+    with pytest.raises(ValueError, match="trusted digest"):
+        runner.Trajectory.read_verified(changed.model_dump_json(), expected_sha256=first.sha256)
+    for change in ({"usage_metered": False}, {"attempts": 2}, {"steps": first.steps[:-1]}):
+        invalid = first.model_copy(update=change)
+        invalid = invalid.model_copy(update={"sha256": invalid.digest()})
+        with pytest.raises(ValueError):
+            runner.Trajectory.model_validate_json(invalid.model_dump_json())
     for record in records:
         assert record.mode == "offline_fixture" and record.attempts == 1
         assert record.repair_rate == record.tokens == record.cost == 0
