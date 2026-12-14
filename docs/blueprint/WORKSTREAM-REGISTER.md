@@ -1,0 +1,44 @@
+﻿# ASTRA CODER V2.0 Workstream Register
+
+| Field | Value |
+| --- | --- |
+| Date | 14 December 2026 |
+| Status | LOCKED - V2 CONSOLIDATED PLANNING BASELINE (register) |
+| Authority | Planning only; no implementation/release authorization |
+
+Source: [ASTRA-CODER-V2.0-CONSOLIDATED.md](ASTRA-CODER-V2.0-CONSOLIDATED.md). Use [STAGE-CROSSWALK.md](STAGE-CROSSWALK.md) for namespace reconciliation.
+
+## Preserved priority and audit scope
+
+`W7 -> W2 -> W3 -> W8 -> W6 -> W4 -> W1 -> W5` (+ additive `W9`)
+
+| Stream | Audit status | Evidence boundary |
+| --- | --- | --- |
+| W7 | PARTIAL | Preserve closed baseline reconciliation. Remote preservation remains open. |
+| W2 | PARTIAL | Reconcile runtime, persistence, resource, and cost controls against execution evidence. |
+| W3 | PARTIAL | Verify auditor independence and artifact integrity across the full workflow. |
+| W8 | PARTIAL | Demonstrate transactional rollback and consistent recovery. |
+| W6 | PARTIAL | Retain existing scope pending evidence review. |
+| W4 | PARTIAL | Require a documented gap before extending existing contracts. |
+| W1 | PARTIAL | Validate repository dependency graph completeness. |
+| W5 | PARTIAL | Verify project isolation in memory and context retrieval. |
+| W9 | PROPOSED / PLANNED | No generation or release authority follows from planning. |
+
+Require a documented gap and approved scope before changing an existing stream. Close only against independent evidence under V2 DoD (Section 9). Track S16-B01, S16-B02, S16-B03 / P0-05 separately through release review.
+
+## Additive W9 entry and exit criteria
+
+All entries are PLANNED. Each exit describes evidence needed for handoff. Optional paths apply only within approved scope.
+
+| Stream | Entry criteria | Exit criteria |
+| --- | --- | --- |
+| W9.0 Product Intelligence & Feasibility | Product intent, constraints, and decision owner identified | Approved traceable PRD, feasibility, budget, and candidate (W9.6) reviews recorded. |
+| W9.1 Architecture Planning Engine | W9.0 approved | ADRs, dependencies, interfaces, trust boundaries, and rollback plan approved. |
+| W9.2 Full-Stack Application Generation | Approved W9.1 design and implementation authority | Reviewable source, pinned dependencies, migrations, contracts, and mapped tests agree. |
+| W9.3 Secure Build & Live Preview Runtime | Candidate and isolated resource policy available | Clean build, preview health, separation, and teardown demonstrated. |
+| W9.4 Independent QA & Security Verification | Reproducible candidate and required test matrix frozen | All required suites pass (100%); W3 validates hash-bound evidence. |
+| W9.5 Git Export & Deployment Preparation | W9.4 verified source and export scope approved | Clean export, Docker package, templates, runbook, and SHA-256 manifest independently verified after rebuild. |
+| W9.6 Vendor-Neutral External Builder Ecosystem | W9.0 due diligence cleared and bounded access approved | Export, cost, and recovery verified. Route proposed changes through W9.2-W9.5. Unverified candidates remain UNVERIFIED. |
+| W9.7 Optional React Native / Expo Mobile Generation | Mobile scope approved and backend contracts versioned | Android/iOS builds, device/simulator results, and tenant/auth parity audited through W9.4. Package under W9.5. |
+
+Failed, skipped, or unverified mandatory checks leave the handoff BLOCKED. No handoff authorizes publication, deployment, or Stage 17.
