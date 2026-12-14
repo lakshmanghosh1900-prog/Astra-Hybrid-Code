@@ -85,3 +85,5 @@ image-side tests, lint, and types and is not a passing security-release gate.
 Stage acceptance records live in `docs/stages/`. Each stage has a focused implementation, tests, evidence, and a Git commit. The benchmark and release report are generated under `docs/benchmarks/` and `FINAL_REPORT.md`.
 
 [V2.0 Consolidated Extension](docs/blueprint/ASTRA-CODER-V2.0-CONSOLIDATED.md) preserves the V1.0 contract. Implementation and release require separate authorization.
+
+See the [workstream register](docs/blueprint/WORKSTREAM-REGISTER.md) and [stage crosswalk](docs/blueprint/STAGE-CROSSWALK.md).

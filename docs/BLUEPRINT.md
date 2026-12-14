@@ -214,3 +214,5 @@ Release requires:
 Astra Coder v1.0 is done when a clean machine can install the pinned dependencies, run the offline test suite, start the CLI/API, submit a task against a fixture repository, observe a bounded plan/edit/verify flow, inspect evidence and diff, approve or reject policy-gated work, and recover safely after interruption. Documentation must make every unavailable optional integration explicit instead of masking it.
 
 [V2.0 Consolidated Extension](blueprint/ASTRA-CODER-V2.0-CONSOLIDATED.md) preserves the V1.0 contract. Implementation and release require separate authorization.
+
+See the [workstream register](blueprint/WORKSTREAM-REGISTER.md) and [stage crosswalk](blueprint/STAGE-CROSSWALK.md).
