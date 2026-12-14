@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from threading import Lock
@@ -24,6 +25,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -262,7 +264,12 @@ class StateStore:
             ":memory:",
         ):
             with self.engine.connect() as connection:
-                connection.exec_driver_sql("PRAGMA journal_mode=WAL").close()
+                try:
+                    connection.exec_driver_sql("PRAGMA journal_mode=WAL").close()
+                except OperationalError as exc:
+                    code = getattr(exc.orig, "sqlite_errorcode", 0)
+                    if (code & 0xFF) != sqlite3.SQLITE_READONLY:
+                        raise
         Base.metadata.create_all(self.engine)
         self.sessions = TransactionSessions(sessionmaker(self.engine, expire_on_commit=False))
         self.set_transition_listener(transition_listener)
