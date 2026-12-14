@@ -87,6 +87,7 @@ def run_compose(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             }
         ]
         services = {
+            "dashboard": {"image": f"{project}-dashboard:local"},
             "api-data-init": {"image": image},
             "api": {
                 "image": image,
@@ -127,6 +128,7 @@ def run_compose(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             encoding="utf-8",
         )
         env = {name: value for name, value in os.environ.items() if not name.startswith("ASTRA_")}
+        env.update(ASTRA_DASHBOARD_PORT="0", COMPOSE_PARALLEL_LIMIT="1")
         command = [
             client,
             "compose",
@@ -153,6 +155,8 @@ def run_compose(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
         try:
             config = json.loads(compose("config", "--format", "json"))
+            assert config["networks"]["backend"]["internal"] is True
+            assert config["services"]["dashboard"]["user"] == "1000:1000"
             for name, service in config["services"].items():
                 assert service["read_only"], name
                 assert "ALL" in service["cap_drop"], name
@@ -164,9 +168,48 @@ def run_compose(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
                     assert service["network_mode"] == "none", name
                 for port in service.get("ports", []):
                     assert port["host_ip"] == "127.0.0.1", name
-            compose("build", "api", "worker")
-            compose("up", "-d", "--no-build", "--pull", "never", "api", "worker")
+            apps = ("api", "worker", "dashboard")
+            compose("build", *apps)
+            compose("up", "-d", "--no-build", "--pull", "never", "--wait", *apps)
+            backend = config["networks"]["backend"]["name"]
+            assert (
+                _run(
+                    [client, "network", "inspect", "--format", "{{.Internal}}", backend]
+                ).stdout.strip()
+                == "true"
+            )
+            for app in apps:
+                cid = compose("ps", "-q", app).strip()
+                assert cid
+
+                def field(template: str, cid: str = cid) -> str:
+                    result = _run([client, "inspect", "--format", template, cid])
+                    result.check_returncode()
+                    return result.stdout.strip()
+
+                host = json.loads(field("{{json .HostConfig}}"))
+                assert host["ReadonlyRootfs"] and "ALL" in host["CapDrop"]
+                assert "no-new-privileges:true" in host["SecurityOpt"]
+                assert 0 < host["NanoCpus"] <= 10**9
+                assert 0 < host["Memory"] <= 1024**3
+                assert 0 < host["PidsLimit"] <= 256
+                networks = {backend}
+                if app != "worker":
+                    networks.add(config["networks"][f"{app}-loopback"]["name"])
+                assert set(json.loads(field("{{json .NetworkSettings.Networks}}"))) == networks
+                assert compose("exec", "-T", app, "id", "-u").strip() == (
+                    "1000" if app == "dashboard" else "10001"
+                )
             print(compose("exec", "-T", "api", "python", "/app/tests/stage13_probe.py"))
         finally:
-            compose("down", "--volumes", "--timeout", "10")
-            _run([client, "image", "rm", image, f"{project}-worker:local"])
+            compose("down", "--volumes", "--remove-orphans", "--timeout", "10")
+            _run(
+                [
+                    client,
+                    "image",
+                    "rm",
+                    image,
+                    f"{project}-worker:local",
+                    f"{project}-dashboard:local",
+                ]
+            )
