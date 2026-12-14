@@ -256,6 +256,13 @@ class StateStore:
             engine_options["connect_args"] = {"check_same_thread": False}
             engine_options["poolclass"] = StaticPool
         self.engine = create_engine(database_url, **engine_options)
+        if self.engine.dialect.name == "sqlite" and self.engine.url.database not in (
+            None,
+            "",
+            ":memory:",
+        ):
+            with self.engine.connect() as connection:
+                connection.exec_driver_sql("PRAGMA journal_mode=WAL").close()
         Base.metadata.create_all(self.engine)
         self.sessions = TransactionSessions(sessionmaker(self.engine, expire_on_commit=False))
         self.set_transition_listener(transition_listener)
