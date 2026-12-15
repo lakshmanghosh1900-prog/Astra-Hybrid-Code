@@ -135,3 +135,12 @@ class DiscoveryTool:
             error="blocked" if report.issues else None,
             output=ReviewOutput(status=status, digest=digest, assessment=report).canonical(),
         )
+
+    def approve(self, actor: Actor, intake: Discovery, *, assessment_digest: str) -> ToolResult:
+        """Explicit approval entry point bound to the reviewed assessment digest.
+
+        Mirrors ``ArchitectureTool.approve`` and ``TaskGraphTool.approve`` so all
+        three W9 stages expose the same digest-bound approval contract. It adds no
+        authority: the same authentication, policy, owner and digest checks run.
+        """
+        return self.review(actor, intake, approve_digest=assessment_digest)
