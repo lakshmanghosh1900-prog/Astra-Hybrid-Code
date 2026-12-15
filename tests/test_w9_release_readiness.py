@@ -24,6 +24,7 @@ from astra_coder.multi_gate_verification import (
 )
 from astra_coder.policy import Actor, PolicyEngine, Role
 from astra_coder.release_readiness import (
+    DEFAULT_RELEASE_TARGET,
     READINESS_CHECKS,
     ProvenanceChain,
     ReadinessCheck,
@@ -32,6 +33,8 @@ from astra_coder.release_readiness import (
     ReleaseSignOffRequest,
     assess_release_readiness,
     compile_sign_off_request,
+    release_sign_off_binding,
+    require_release_target,
     verify_release_chain,
 )
 from astra_coder.sandbox_bridge import compile_sandbox_bridge
@@ -364,6 +367,109 @@ def test_sign_off_request_binds_package_and_never_authorizes(tool: ReleaseReadin
     forged_package["digest"] = "0" * 64
     with pytest.raises(ValidationError, match="release package digest mismatch"):
         ReleaseSignOffRequest.model_validate(forged_package)
+
+
+def test_sign_off_request_locks_release_scope(tool: ReleaseReadinessTool) -> None:
+    package = prepared(tool)
+    request = compile_sign_off_request(package, requested_by="owner")
+    assert request.target_branch == DEFAULT_RELEASE_TARGET
+    assert request.release_target == DEFAULT_RELEASE_TARGET
+    assert request.sign_off_required is True
+    assert request.release_authorized is False
+    assert request.stage17_authorized is False
+    assert request.production_authorized is False
+    assert ReleaseSignOffRequest.model_validate_json(request.canonical()) == request
+
+    # Deterministic reproduction: identical inputs yield an identical binding.
+    again = compile_sign_off_request(package, requested_by="owner")
+    assert again.binding_digest == request.binding_digest
+    assert again.canonical() == request.canonical()
+
+    # The scope is inside the binding: mutating either field fails closed.
+    mutated_branch = copy.deepcopy(request.model_dump(by_alias=True))
+    mutated_branch["target_branch"] = "stage13-control-plane-mutated"
+    with pytest.raises(ValidationError):
+        ReleaseSignOffRequest.model_validate(mutated_branch)
+
+    mutated_target = copy.deepcopy(request.model_dump(by_alias=True))
+    mutated_target["release_target"] = "main"
+    with pytest.raises(ValidationError):
+        ReleaseSignOffRequest.model_validate(mutated_target)
+
+    # Recomputing the binding with a different scope yields a different digest.
+    assert (
+        release_sign_off_binding(
+            request.package_digest,
+            request.chain_digest,
+            request.verification_digest,
+            request.decision_owner,
+            request.requested_by,
+            request.target_branch,
+            request.release_target,
+        )
+        == request.binding_digest
+    )
+    assert (
+        release_sign_off_binding(
+            request.package_digest,
+            request.chain_digest,
+            request.verification_digest,
+            request.decision_owner,
+            request.requested_by,
+            DEFAULT_RELEASE_TARGET,
+            DEFAULT_RELEASE_TARGET,
+        )
+        == request.binding_digest
+    )
+
+
+def test_release_scope_values_fail_closed() -> None:
+    # Approved target passes.
+    assert require_release_target(DEFAULT_RELEASE_TARGET) == DEFAULT_RELEASE_TARGET
+
+    forbidden = (
+        "",  # empty
+        "  ",  # whitespace only
+        " stage13-control-plane",  # leading space
+        "stage13-control-plane ",  # trailing space
+        "main",  # prohibited branch
+        "MAIN",  # prohibited branch, case variant
+        "master",  # prohibited branch
+        "develop",  # prohibited branch
+        "PR #11",  # pull request reference
+        "refs/pull/11/head",  # pull request ref
+        "pull/11",  # pull request ref
+        "stage13/../main",  # path traversal
+        "stage13//control",  # empty path segment
+        "stage13-control-plane\nmain",  # control character
+        "stage13-control-plane\x00",  # control character
+        "feature/anything",  # unapproved target
+        "-leading-dash",  # invalid pattern
+    )
+    for value in forbidden:
+        with pytest.raises(ValueError, match="release target"):
+            require_release_target(value)
+
+
+def test_sign_off_request_rejects_forbidden_scope(tool: ReleaseReadinessTool) -> None:
+    package = prepared(tool)
+    request = compile_sign_off_request(package, requested_by="owner")
+    base = request.model_dump(by_alias=True)
+
+    for field in ("target_branch", "release_target"):
+        for value in ("main", "PR #11", "refs/pull/11/head", "stage13/../main", ""):
+            candidate = copy.deepcopy(base)
+            candidate[field] = value
+            with pytest.raises(ValidationError):
+                ReleaseSignOffRequest.model_validate(candidate)
+
+    # Tool path: a forbidden scope request is denied fail-closed.
+    denied = tool.request_sign_off(principal(Role.REVIEWER), package, target_branch="main")
+    assert not denied.ok and denied.error == "scope_escape"
+    denied_target = tool.request_sign_off(
+        principal(Role.REVIEWER), package, release_target="PR #11"
+    )
+    assert not denied_target.ok and denied_target.error == "scope_escape"
 
 
 def test_ledger_tamper_blocks_readiness(tool: ReleaseReadinessTool) -> None:

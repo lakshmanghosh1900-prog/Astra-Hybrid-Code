@@ -72,6 +72,35 @@ READINESS_CHECKS: tuple[ReadinessCheck, ...] = (
     ReadinessCheck.GOVERNANCE,
 )
 
+RELEASE_TARGET_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+FORBIDDEN_RELEASE_TARGETS: frozenset[str] = frozenset({"main", "master", "develop"})
+APPROVED_RELEASE_TARGETS: frozenset[str] = frozenset({"stage13-control-plane"})
+DEFAULT_RELEASE_TARGET: str = "stage13-control-plane"
+
+
+def require_release_target(target: str) -> str:
+    """Fail closed unless the target is an approved, non-prohibited release branch.
+
+    Only the designated release targets may appear in a sign-off payload.
+    Empty, whitespace-padded, control-character, path-traversal, and
+    pull-request values are rejected outright; prohibited branches (main and
+    friends) are rejected; every other value is rejected as unapproved.
+    """
+    if not target or target != target.strip() or len(target) > 128:
+        raise ValueError("invalid release target")
+    lowered = target.lower()
+    if "#" in target or lowered.startswith(("refs/pull/", "pull/")):
+        raise ValueError("pull request release targets are prohibited")
+    if not RELEASE_TARGET_PATTERN.fullmatch(target):
+        raise ValueError("invalid release target")
+    if ".." in target or "//" in target:
+        raise ValueError("invalid release target")
+    if lowered in FORBIDDEN_RELEASE_TARGETS:
+        raise ValueError("prohibited release target")
+    if target not in APPROVED_RELEASE_TARGETS:
+        raise ValueError("unapproved release target")
+    return target
+
 
 def _require_digest(value: str, label: str) -> str:
     if not re.fullmatch(r"[0-9a-f]{64}", value):
@@ -420,13 +449,19 @@ class ReleaseSignOffRequest(Contract):
     verification_digest: Digest
     decision_owner: Text
     requested_by: AgentId
+    target_branch: str
+    release_target: str
     status: Literal["pending_human_sign_off"] = "pending_human_sign_off"
+    sign_off_required: Literal[True] = True
     release_authorized: Literal[False] = False
     stage17_authorized: Literal[False] = False
+    production_authorized: Literal[False] = False
     binding_digest: Digest
 
     @model_validator(mode="after")
     def bound(self) -> Self:
+        require_release_target(self.target_branch)
+        require_release_target(self.release_target)
         package = self.package
         if not package.ready:
             raise ValueError("readiness failed")
@@ -448,6 +483,8 @@ class ReleaseSignOffRequest(Contract):
             self.verification_digest,
             self.decision_owner,
             self.requested_by,
+            self.target_branch,
+            self.release_target,
         )
         if self.binding_digest != expected:
             raise ValueError("sign-off binding mismatch")
@@ -460,20 +497,42 @@ def release_sign_off_binding(
     verification_digest: str,
     decision_owner: str,
     requested_by: str,
+    target_branch: str,
+    release_target: str,
 ) -> str:
-    """Bind a pending sign-off request to the W9.5 package and actors."""
+    """Bind a pending sign-off request to the W9.5 package, actors, and scope.
+
+    The release scope is part of the binding: mutating ``target_branch`` or
+    ``release_target`` after compilation invalidates ``binding_digest``.
+    """
     values = (
         _require_digest(package_digest, "release package digest"),
         _require_digest(chain_digest, "provenance chain digest"),
         _require_digest(verification_digest, "verification digest"),
     )
-    return _sha256([*values, decision_owner, requested_by])
+    return _sha256(
+        [
+            *values,
+            decision_owner,
+            requested_by,
+            require_release_target(target_branch),
+            require_release_target(release_target),
+        ]
+    )
 
 
 def compile_sign_off_request(
-    package: ReleaseReadinessPackage, *, requested_by: str
+    package: ReleaseReadinessPackage,
+    *,
+    requested_by: str,
+    target_branch: str = DEFAULT_RELEASE_TARGET,
+    release_target: str = DEFAULT_RELEASE_TARGET,
 ) -> ReleaseSignOffRequest:
-    """Build a pending human sign-off request; never grants release authority."""
+    """Build a pending human sign-off request; never grants release authority.
+
+    The release scope (``target_branch`` / ``release_target``) is validated
+    fail-closed and sealed into ``binding_digest``.
+    """
     validated = ReleaseReadinessPackage.model_validate(package.model_dump(by_alias=True))
     if not validated.ready:
         raise ValueError("readiness failed")
@@ -483,6 +542,8 @@ def compile_sign_off_request(
         raise ValueError("sign-off requires the independent decision owner")
     if not requested_by or requested_by != requested_by.strip() or len(requested_by) > 256:
         raise ValueError("invalid sign-off identity")
+    require_release_target(target_branch)
+    require_release_target(release_target)
     digest = validated.digest()
     return ReleaseSignOffRequest(
         package=cast(ReleaseReadinessPackage, validated.model_dump(by_alias=True)),
@@ -491,12 +552,16 @@ def compile_sign_off_request(
         verification_digest=validated.verification.digest(),
         decision_owner=validated.decision_owner,
         requested_by=requested_by,
+        target_branch=target_branch,
+        release_target=release_target,
         binding_digest=release_sign_off_binding(
             digest,
             validated.provenance.chain_digest,
             validated.verification.digest(),
             validated.decision_owner,
             requested_by,
+            target_branch,
+            release_target,
         ),
     )
 
@@ -509,6 +574,8 @@ def _failure_code(error: Exception) -> str:
         return message
     if "ledger" in message:
         return "ledger_invalid"
+    if "release target" in message or "release targets" in message:
+        return "scope_escape"
     if "self-preparation" in message or "independent reviewer" in message:
         return "self_approval"
     if "decision owner" in message or "owner" in message:
@@ -631,10 +698,22 @@ class ReleaseReadinessTool:
             return ToolResult(ok=False, error=status)
         return ToolResult(ok=True, output=package.canonical())
 
-    def request_sign_off(self, actor: Actor, package: ReleaseReadinessPackage) -> ToolResult:
+    def request_sign_off(
+        self,
+        actor: Actor,
+        package: ReleaseReadinessPackage,
+        *,
+        target_branch: str = DEFAULT_RELEASE_TARGET,
+        release_target: str = DEFAULT_RELEASE_TARGET,
+    ) -> ToolResult:
         require_authenticated(actor)
         try:
-            request = compile_sign_off_request(package, requested_by=actor.actor_id)
+            request = compile_sign_off_request(
+                package,
+                requested_by=actor.actor_id,
+                target_branch=target_branch,
+                release_target=release_target,
+            )
         except (ValueError, ValidationError) as error:
             code = _failure_code(error)
             self._record(
