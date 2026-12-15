@@ -1,5 +1,11 @@
 ﻿# ASTRA CODER V2.0 Workstream Register
 
+## V1.0 verification on 15 December 2026
+
+Final W1–W8 sign-off remains blocked at 320fea4e71905c11b2eb3b9b04c47fcbb108cb39. See the [Stage 16 evidence](../stages/16.md#v10-verification-on-15-december-2026). W9 belongs to future V2.0 work. Stage 17 stays reserved and production release remains unauthorized.
+
+## V2.0 planning baseline
+
 | Field | Value |
 | --- | --- |
 | Date | 14 December 2026 |
