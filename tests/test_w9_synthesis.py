@@ -469,6 +469,184 @@ def test_kill_switch_and_ledger_failure_fail_closed(tool: SynthesisTool) -> None
         )
 
 
+def test_unapproved_and_tampered_task_graph_rejected(tool: SynthesisTool) -> None:
+    blueprint, feasibility, graph_review = chain()
+
+    draft_graph = graph_review.model_copy(update={"status": "draft"})
+    with pytest.raises(ValueError, match="graph_rejected"):
+        synthesize_synthesis_plan(
+            draft_graph,
+            blueprint,
+            feasibility,
+            planner_id=PLANNER,
+            coder_id=CODER,
+        )
+
+    forged_digest = graph_review.model_copy(update={"graph_digest": "0" * 64})
+    with pytest.raises(ValueError, match="graph_rejected"):
+        synthesize_synthesis_plan(
+            forged_digest,
+            blueprint,
+            feasibility,
+            planner_id=PLANNER,
+            coder_id=CODER,
+        )
+
+    forged_upstream = graph_review.model_copy(update={"upstream_binding": "0" * 64})
+    with pytest.raises(ValueError, match="graph_rejected"):
+        synthesize_synthesis_plan(
+            forged_upstream,
+            blueprint,
+            feasibility,
+            planner_id=PLANNER,
+            coder_id=CODER,
+        )
+
+    tool_result = tool.plan(
+        principal(Role.DEVELOPER, PLANNER),
+        forged_digest,
+        blueprint,
+        feasibility,
+        coder_id=CODER,
+    )
+    assert not tool_result.ok and tool_result.error == "graph_rejected"
+
+
+def test_kill_switch_blocks_approval_and_code_paths(tool: SynthesisTool) -> None:
+    blueprint, feasibility, graph_review = chain()
+    admin = principal(Role.ADMIN)
+    draft = SynthesisReview.model_validate_json(
+        tool.plan(
+            principal(Role.DEVELOPER, PLANNER),
+            graph_review,
+            blueprint,
+            feasibility,
+            coder_id=CODER,
+        ).output
+    )
+
+    tool.policy.set_kill_switch(admin, True)
+    denied_plan = tool.approve_plan(
+        principal(Role.REVIEWER),
+        draft,
+        blueprint,
+        feasibility,
+        plan_digest=draft.synthesis_digest,
+    )
+    assert not denied_plan.ok and denied_plan.error == "denied"
+
+    tool.policy.set_kill_switch(admin, False)
+    approved_plan = tool.approve_plan(
+        principal(Role.REVIEWER),
+        draft,
+        blueprint,
+        feasibility,
+        plan_digest=draft.synthesis_digest,
+    )
+    assert approved_plan.ok
+    approved_review = SynthesisReview.model_validate_json(approved_plan.output)
+
+    tool.policy.set_kill_switch(admin, True)
+    denied_code = tool.generate_code(
+        principal(Role.DEVELOPER, CODER),
+        approved_review,
+        blueprint,
+        feasibility,
+        submissions(),
+    )
+    assert not denied_code.ok and denied_code.error == "denied"
+
+    tool.policy.set_kill_switch(admin, False)
+    draft_code = CodeReview.model_validate_json(
+        tool.generate_code(
+            principal(Role.DEVELOPER, CODER),
+            approved_review,
+            blueprint,
+            feasibility,
+            submissions(),
+        ).output
+    )
+
+    tool.policy.set_kill_switch(admin, True)
+    denied_code_approval = tool.approve_code(
+        principal(Role.REVIEWER),
+        draft_code,
+        blueprint,
+        feasibility,
+        bundle_digest=draft_code.bundle_digest,
+    )
+    assert not denied_code_approval.ok and denied_code_approval.error == "denied"
+
+    tool.policy.set_kill_switch(admin, False)
+    approved_code = tool.approve_code(
+        principal(Role.REVIEWER),
+        draft_code,
+        blueprint,
+        feasibility,
+        bundle_digest=draft_code.bundle_digest,
+    )
+    assert approved_code.ok
+
+
+def test_submission_author_unknown_and_duplicate_fail_closed() -> None:
+    approved_review = approved_synthesis()
+    original = submissions()
+
+    wrong_author = (original[0].model_copy(update={"author_id": "intruder"}), *original[1:])
+    with pytest.raises(ValueError, match="code submission author mismatch"):
+        generate_code_bundle(approved_review, wrong_author)
+
+    ghost = (submission_for("task-ghost", "src/x/y.py", "x"), *original[1:])
+    with pytest.raises(ValueError, match="unknown synthesis task"):
+        generate_code_bundle(approved_review, ghost)
+
+    with pytest.raises(ValidationError, match="duplicate artifact path"):
+        TaskCodeSubmission(
+            task_id="task-api",
+            author_id=CODER,
+            files=(
+                GeneratedFile(path="src/export/service.py", content="one"),
+                GeneratedFile(path="src/export/service.py", content="two"),
+            ),
+            estimated_tokens=100,
+            estimated_cost_cents=1,
+            estimated_time_seconds=1,
+        )
+
+
+def test_owner_mismatch_and_draft_synthesis_fail_closed(
+    tool: SynthesisTool,
+) -> None:
+    blueprint, feasibility, graph_review = chain()
+    other_owner = SynthesisTool(tool.policy, tool.ledger, owner="someone-else")
+    mismatch = other_owner.plan(
+        principal(Role.DEVELOPER, PLANNER),
+        graph_review,
+        blueprint,
+        feasibility,
+        coder_id=CODER,
+    )
+    assert not mismatch.ok and mismatch.error == "owner_mismatch"
+
+    draft = SynthesisReview.model_validate_json(
+        tool.plan(
+            principal(Role.DEVELOPER, PLANNER),
+            graph_review,
+            blueprint,
+            feasibility,
+            coder_id=CODER,
+        ).output
+    )
+    unapproved = tool.generate_code(
+        principal(Role.DEVELOPER, CODER),
+        draft,
+        blueprint,
+        feasibility,
+        submissions(),
+    )
+    assert not unapproved.ok and unapproved.error == "synthesis_rejected"
+
+
 def test_tampered_synthesis_review_rejected(tool: SynthesisTool) -> None:
     blueprint, feasibility, graph_review = chain()
     draft_result = tool.plan(

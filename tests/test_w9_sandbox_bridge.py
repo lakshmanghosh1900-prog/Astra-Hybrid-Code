@@ -110,6 +110,36 @@ def test_bridge_rejects_scope_escape_tamper_and_execution_authorization() -> Non
         SandboxBridgePlan.model_validate(as_tuples(reordered))
 
 
+def test_bridge_rejects_forged_verification_and_unknown_calls() -> None:
+    blueprint, feasibility, _graph_review = chain()
+    bridge = compile_sandbox_bridge(code_review_for(), blueprint, feasibility)
+
+    payload = bridge.model_dump(by_alias=True)
+    forged_command = {**payload, "tasks": [dict(item) for item in payload["tasks"]]}
+    forged_command["tasks"][0]["verification"] = {
+        **forged_command["tasks"][0]["verification"],
+        "argv": ["bash", "-c", "id"],
+    }
+    with pytest.raises(ValidationError, match="invalid verification command"):
+        SandboxBridgePlan.model_validate(as_tuples(forged_command))
+
+    payload = bridge.model_dump(by_alias=True)
+    over_quota = {**payload, "tasks": [dict(item) for item in payload["tasks"]]}
+    over_quota["tasks"][0]["verification"] = {
+        **over_quota["tasks"][0]["verification"],
+        "timeout_seconds": 100.0,
+    }
+    with pytest.raises(ValidationError, match="verification timeout exceeds task quota"):
+        SandboxBridgePlan.model_validate(as_tuples(over_quota))
+
+    with pytest.raises(ValueError, match="unknown bridge task"):
+        bridge.tool_calls("task-ghost")
+    with pytest.raises(ValueError, match="bridge call index out of range"):
+        bridge.sandbox_request(Path("."), "task-api", 999)
+    with pytest.raises(ValueError, match="bridge call index out of range"):
+        bridge.sandbox_request(Path("."), "task-api", -1)
+
+
 def test_sandbox_bridge_tool_rbac_and_audit(tool: SandboxBridgeTool) -> None:
     blueprint, feasibility, _graph_review = chain()
     code_review = code_review_for()
