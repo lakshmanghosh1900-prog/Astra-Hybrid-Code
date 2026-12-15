@@ -43,7 +43,7 @@ Stage 16 remains open. The following table tracks independent V2 review. W9 rema
 | W4 | PARTIAL | Verified benchmark JSONL and Stage 10 audit records for provenance, step latency, terminal outcome, usage and repairs divided by attempts. Runtime repair usage requires a configured meter. Compare exported records with a separately retained digest using Trajectory.read_verified. Independent closure evidence remains pending. |
 | W1 | PARTIAL | Tested incremental Python import and symbol indexing, transitive test selection, cycle handling and repository boundaries. Use the pre-change snapshot for deletions. Dynamic imports remain outside static analysis. |
 | W5 | VERIFIED LOCALLY | Worker memory uses the audited submitter and repository root. Scoped recall and export reject changed or missing files and invalid hashes. Inline records hash redacted text. WSL ran 995 tests with the cached Stage 13 runtime. |
-| W9 | PROPOSED / PLANNED | No generation or release authority follows from planning. |
+| W9 | W9.0–W9.5 IMPLEMENTED & AUDITED; W9.6–W9.7 PLANNED | Final integration audit PASS at `3aefc73` (16 December 2026 entry below). Namespace mapping remains subject to `STAGE-CROSSWALK.md`. No deployment, publication, or release authority follows. |
 
 Require a documented gap and approved scope before changing an existing stream. Close only against independent evidence under V2 DoD (Section 9). Track S16-B01, S16-B02, S16-B03 / P0-05 separately through release review.
 
@@ -63,3 +63,43 @@ All entries are PLANNED. Each exit describes evidence needed for handoff. Option
 | W9.7 Optional React Native / Expo Mobile Generation | Mobile scope approved and backend contracts versioned | Android/iOS builds, device/simulator results, and tenant/auth parity audited through W9.4. Package under W9.5. |
 
 Failed, skipped, or unverified mandatory checks leave the handoff BLOCKED. No handoff authorizes publication, deployment, or Stage 17.
+
+## V2.0 W9.0–W9.5 final integration audit — 16 December 2026
+
+| Field | Value |
+| --- | --- |
+| Branch | `stage13-control-plane` |
+| Audited HEAD | `3aefc7379b46b45238a674f08fdf8e2e159894d3` (parent `b70fa87`, W9.4) |
+| Snapshot anchor | `0469fbbbc56ee8e043be34ad36318c13e569ab2d` (ancestor) |
+| Audit mode | strict read-only |
+| Result | **PASS** |
+
+Scope: the implemented V2.0 pipeline `W9.0 -> W9.5` — `discovery.py`/`feasibility.py` (W9.0 PRD and feasibility), `architecture.py` (W9.1 blueprint and ADR), `scheduler.py` (W9.2 DAG and waves), `synthesis.py`/`sandbox_bridge.py` (W9.3 synthesis, code bundle, non-executing sandbox bridge), `multi_gate_verification.py` (W9.4 six-gate verification and bounded remediation), and `release_readiness.py` (W9.5 provenance chain, readiness checklist, human sign-off gate). Namespace mapping to the W9 definitions above remains subject to `STAGE-CROSSWALK.md`.
+
+Verified invariants: deterministic canonical JSON and SHA-256 continuity across every stage; fail-closed rejection of tampered, stale, unapproved, blocked, failed, quota/scope-escaping or self-approved artifacts; HMAC actor authentication, RBAC, decision-owner separation, and explicit kill-switch checks on every mutating path; hash-chained Ed25519 audit ledger (append-only, tamper-detecting, redacted payloads); and non-executing readiness output with `release_authorized`, `stage17_authorized`, and `production_authorized` fixed to `False`.
+
+| Gate (WSL Ubuntu) | Result | Exit |
+| --- | --- | --- |
+| `ruff check .` | All checks passed | 0 |
+| `ruff format --check .` | 154 files already formatted | 0 |
+| `MYPYPATH=src mypy` | No issues in 79 source files | 0 |
+| `ASTRA_STAGE13_CACHED_RUNTIME=1 pytest -rs` | 1092 passed, 0 failed, 0 skipped, 1 warning | 0 |
+| `.semgrep-venv/bin/semgrep scan --config semgrep.yml --error` | 5 rules, 154 files, 0 findings | 0 |
+| `git diff --check` / `git status --short --branch` | clean; this register update plus the preserved untracked Stage 15 plan only | 0 |
+
+The Stage 13 Docker lifecycle test requires the host Docker Desktop WSL integration. It was re-established on the audit host before the final gate run; no repository file was changed for that repair.
+
+W9-focused suites: 98 collected and passed (`test_discovery.py` 31, `test_architecture.py` 18, `test_scheduler.py` 7, `test_w9_synthesis.py` 11, `test_w9_sandbox_bridge.py` 4, `test_w9_verification.py` 7, `test_w9_release_readiness.py` 8, `test_w9_pipeline_e2e.py` 6, `test_stage12_ledger.py` 6).
+
+### Staging validation — 16 December 2026
+
+The complete workflow was executed in an isolated temporary sandbox with a throwaway Ed25519 ledger: `DiscoveryTool` -> `ArchitectureTool` -> `TaskGraphTool` -> `SynthesisTool` (plan, code, approval) -> `compile_sandbox_bridge` -> `VerificationTool` (verify, approve) -> `ReleaseReadinessTool` (prepare, request sign-off). No network, provider call, Docker execution, deployment, or spend occurred.
+
+- Result: 45/45 staging checks passed; every stage reached its expected governed state (W9.0-W9.4 approved, W9.5 `pending_human_sign_off`).
+- W9.5 package: `ready=True`, all 8 readiness items passed, `sign_off_required=True`, `release_authorized=False`, `stage17_authorized=False`, `production_authorized=False`; sign-off request `pending_human_sign_off` with `requested_by` the independent decision owner.
+- Verification: 4 tasks x 6 mandatory gates = 24 gate records, zero failed gates; tampered package and sign-off payloads rejected.
+- Ledger: 14 events across `W9_REVIEW`, `W9_ARCHITECTURE`, `W9_SCHEDULE`, `W9_SYNTHESIS`, `W9_VERIFICATION`, `W9_RELEASE`; chain verified, zero `COST`/`TASK` events, raw intent and source content absent, digests retained.
+- Rollback planning evidence: one checkpoint per task with owner and verification bound to the approved graph. No rollback was executed.
+- Stage 15 benchmark criteria (offline subset): `tests/test_benchmark_runner.py` + `tests/test_benchmark.py` = 10 passed in 25.28s, matching the plan's documented 10-test pilot. The preserved 70/70 PASS baseline in `reports/stage15-benchmark-results-2026-12-14.md` (zero tokens, zero cost) remains the benchmark reference. The plan's remaining Docker integration coverage and the 70-task runner were not re-run in this validation because the full entrypoint overwrites the preserved results report; the prior results remain preserved.
+
+Boundary: this entry documents verification only. It does not authorize Stage 17, production deployment, live API/tool execution, publication, or branch merge. `reports/stage15-benchmark-plan-2026-12-14.md` remains untracked and byte-identical (SHA-256 `90a7a46158a77c65f6da83ff1e164d3e4b09bb2ee0d116e215972e5da7881cf7`).
