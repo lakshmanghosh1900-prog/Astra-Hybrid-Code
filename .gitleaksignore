@@ -58,3 +58,6 @@
 0469fbbbc56ee8e043be34ad36318c13e569ab2d:reports/stage07-phase2-execution-2026-12-12.md:sourcegraph-access-token:18641
 0469fbbbc56ee8e043be34ad36318c13e569ab2d:reports/stage07-phase2-execution-2026-12-12.md:sourcegraph-access-token:18677
 0469fbbbc56ee8e043be34ad36318c13e569ab2d:reports/stage07-phase2-execution-2026-12-12.md:sourcegraph-access-token:52095
+
+# W9.5 fixture type annotation (not a secret): Ed25519PrivateKey | None = None.
+b43cb2d503c28977c6bade18c9e17dd3ce74a7df:tests/w95_fixtures.py:generic-api-key:116

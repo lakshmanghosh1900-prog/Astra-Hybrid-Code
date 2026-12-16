@@ -184,9 +184,9 @@ class PreReleaseAttestationResult:
     checks: dict[str, bool]
     blocking_reasons: tuple[str, ...]
     evaluated_at: str
-    release_authorized: bool = False
-    stage17_authorized: bool = False
-    production_authorized: bool = False
+    release_authorized: Literal[False] = False
+    stage17_authorized: Literal[False] = False
+    production_authorized: Literal[False] = False
 
 
 def _fresh(observed_at: str, now: datetime, max_age_seconds: int) -> bool:
