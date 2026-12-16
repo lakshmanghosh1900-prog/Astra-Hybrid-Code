@@ -188,6 +188,16 @@ class PreReleaseAttestationResult:
     stage17_authorized: Literal[False] = False
     production_authorized: Literal[False] = False
 
+    def __post_init__(self) -> None:
+        flags: tuple[tuple[str, object], ...] = (
+            ("release_authorized", self.release_authorized),
+            ("stage17_authorized", self.stage17_authorized),
+            ("production_authorized", self.production_authorized),
+        )
+        for name, value in flags:
+            if value is not False:
+                raise ValueError(f"{name} must remain False")
+
 
 def _fresh(observed_at: str, now: datetime, max_age_seconds: int) -> bool:
     observed = parse_canonical_timestamp(observed_at)
