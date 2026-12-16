@@ -103,3 +103,16 @@ The complete workflow was executed in an isolated temporary sandbox with a throw
 - Stage 15 benchmark criteria (offline subset): `tests/test_benchmark_runner.py` + `tests/test_benchmark.py` = 10 passed in 25.28s, matching the plan's documented 10-test pilot. The preserved 70/70 PASS baseline in `reports/stage15-benchmark-results-2026-12-14.md` (zero tokens, zero cost) remains the benchmark reference. The plan's remaining Docker integration coverage and the 70-task runner were not re-run in this validation because the full entrypoint overwrites the preserved results report; the prior results remain preserved.
 
 Boundary: this entry documents verification only. It does not authorize Stage 17, production deployment, live API/tool execution, publication, or branch merge. `reports/stage15-benchmark-plan-2026-12-14.md` remains untracked and byte-identical (SHA-256 `90a7a46158a77c65f6da83ff1e164d3e4b09bb2ee0d116e215972e5da7881cf7`).
+
+## W9.5 Evidence Remediation & Deployment-Boundary Attestation (2026-12-16)
+- **Status:** Remediated & Verified Locally (Stage 17 and production release remain **LOCKED** / Literal[False]; rollback execution remains **BLOCKED** pending an executed recovery verification record; W9.6 and W9.7 remain **PLANNED**).
+- **Deliverables:** `src/astra_coder/sign_off_attestation.py`, `src/astra_coder/release_evidence.py`, `src/astra_coder/pre_release_attestation.py`, `scripts/w95_evidence.py`, `tests/w95_fixtures.py`, `tests/test_w9_evidence_manifest.py`, `tests/test_w9_sign_off_attestation.py`, `tests/test_w9_rollback_and_release.py`, `tests/test_w9_pre_release_attestation.py`, `artifacts/w95/evidence-manifest.json`, `docs/blueprint/W9.5-EVIDENCE-REMEDIATION.md`.
+- **Preserved Anchors & Assets:** Base HEAD `667417f26a1575b57b847be0f61be8e0da6910cd` on `stage13-control-plane`; snapshot anchor `w7-baseline-safety-snapshot` (`0469fbbbc56ee8e043be34ad36318c13e569ab2d`); `reports/stage15-benchmark-plan-2026-12-14.md` SHA-256 `90a7a46158a77c65f6da83ff1e164d3e4b09bb2ee0d116e215972e5da7881cf7`.
+- **Audit Reference & Deviation Notes:** Audit binding `ff1d02dd50151dfcc7e7ac311d94c9f65c2cc81aaa82d9277552cbbe80909ca1` is retained as a non-authoritative sealed `AuditReference` with drift reporting alongside the deterministic staging manifest. Tracked Stage 13 test helper `tests/stage13_compose.py` includes the `ASTRA_DOCKER_GID` and working-directory restoration fix for WSL/Docker execution.
+- **Authority Boundary:** No release, `Stage 17`, production deployment, publication, or financial spend is authorized by this entry.
+
+## W9.6-W9.7 Planning Specification (2026-12-16)
+
+- **Reference:** `docs/blueprint/W9.6-W9.7-PLANNING-SPEC.md` records the planning-only implementation specification for W9.6 (vendor-neutral external builder ecosystem) and W9.7 (optional React Native / Expo mobile generation).
+- **Status:** `W9.6` and `W9.7` remain **PLANNED**; no implementation is authorized. Separate `W9.6-IMPL-AUTH` and `W9.7-IMPL-AUTH` human authorizations are required before any code work.
+- **Authority Boundary:** `Stage 17`, rollback execution, and production release remain **LOCKED** (`release_authorized` / `stage17_authorized` / `production_authorized` = `Literal[False]`). This entry authorizes no deployment, publication, or spend.

@@ -26,6 +26,14 @@ def docker_client() -> str | None:
     return None
 
 
+def docker_socket_gid() -> int:
+    """Return the host docker socket group so the worker can reach the engine."""
+    try:
+        return Path("/var/run/docker.sock").stat().st_gid
+    except OSError:
+        return 0
+
+
 def _build_context(context: Path) -> None:
     context.mkdir()
     for name in (
@@ -53,6 +61,10 @@ def _build_context(context: Path) -> None:
 
 
 def run_compose(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Docker Desktop can remount /mnt/c while bring-up runs, leaving the
+    # process cwd dentry stale (getcwd raises ENOENT). Re-anchor in finally.
+    origin = Path.cwd()
+
     _, root, repo = build_stage13_fixture(tmp_path, monkeypatch)
     project = f"stage13-{uuid4().hex}"
     image = f"{project}-api:local"
@@ -124,7 +136,10 @@ def run_compose(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         }
         (work / "compose.json").write_text(json.dumps({"services": services}), encoding="utf-8")
         (work / "test.env").write_text(
-            f"ASTRA_API_PORT=0\nASTRA_WORKSPACE_VOLUME={project}-repo\nASTRA_SOURCE_REPO={base}/repo\n",
+            f"ASTRA_API_PORT=0\n"
+            f"ASTRA_WORKSPACE_VOLUME={project}-repo\n"
+            f"ASTRA_SOURCE_REPO={base}/repo\n"
+            f"ASTRA_DOCKER_GID={docker_socket_gid()}\n",
             encoding="utf-8",
         )
         env = {name: value for name, value in os.environ.items() if not name.startswith("ASTRA_")}
@@ -202,14 +217,17 @@ def run_compose(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
                 )
             print(compose("exec", "-T", "api", "python", "/app/tests/stage13_probe.py"))
         finally:
-            compose("down", "--volumes", "--remove-orphans", "--timeout", "10")
-            _run(
-                [
-                    client,
-                    "image",
-                    "rm",
-                    image,
-                    f"{project}-worker:local",
-                    f"{project}-dashboard:local",
-                ]
-            )
+            try:
+                compose("down", "--volumes", "--remove-orphans", "--timeout", "10")
+                _run(
+                    [
+                        client,
+                        "image",
+                        "rm",
+                        image,
+                        f"{project}-worker:local",
+                        f"{project}-dashboard:local",
+                    ]
+                )
+            finally:
+                os.chdir(origin)
