@@ -43,6 +43,7 @@ class Actor(BaseModel):
 
     actor_id: str = Field(min_length=1, max_length=256)
     role: str = Field(min_length=1, max_length=32)
+    tenant_id: str = Field(default="default", min_length=1, max_length=256)
     _authentication: bytes = PrivateAttr(default=b"")
 
 

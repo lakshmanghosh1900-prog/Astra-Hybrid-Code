@@ -24,6 +24,7 @@ from ..control_plane import (
     TaskView,
 )
 from ..git_safety import GitSafety, GitSafetyError
+from ..mobile_generation import BackendContract
 from ..policy import Actor
 from ..runtime import RiskTier
 
@@ -59,10 +60,27 @@ def add_v1_routes(
     actor_from_authorization: Callable[[str | None], Actor],
     settings: Settings,
 ) -> None:
+    backend_contract = BackendContract.seal(
+        api_version="v1",
+        auth_scheme="bearer+jwt",
+        rbac_model="role-capability",
+        tenant_model="authenticated-actor-tenant",
+    )
+
     @api.get("/api/v1/session")
     def dashboard_session(authorization: str | None = Header(default=None)) -> dict[str, str]:
         actor = actor_from_authorization(authorization)
-        return {"actor_id": actor.actor_id, "role": actor.role}
+        return {
+            "actor_id": actor.actor_id,
+            "identity_id": actor.actor_id,
+            "tenant_id": actor.tenant_id,
+            "role": actor.role,
+            "api_version": backend_contract.api_version,
+            "auth_scheme": backend_contract.auth_scheme,
+            "rbac_model": backend_contract.rbac_model,
+            "tenant_model": backend_contract.tenant_model,
+            "contract_digest": backend_contract.contract_digest,
+        }
 
     @api.get("/api/v1/health")
     def v1_health() -> dict[str, str]:

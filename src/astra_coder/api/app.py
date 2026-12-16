@@ -18,6 +18,7 @@ from ..control_plane import Stage13ControlPlane, build_stage13_control_plane
 from ..policy import Actor
 from ..runtime import Task
 from ..service import ServiceError, SubmitRequest, TaskService
+from .mobile import add_mobile_routes
 from .v1 import add_v1_routes
 
 
@@ -57,10 +58,12 @@ def create_app(
             "http://127.0.0.1:3001",
         ],
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "OPTIONS", "DELETE"],
         allow_headers=[
             "Content-Type",
             "Authorization",
+            "Idempotency-Key",
+            "X-Astra-Platform",
         ],
     )
 
@@ -251,6 +254,12 @@ def create_app(
         return v1_control_plane[0]
 
     add_v1_routes(
+        api,
+        get_control_plane,
+        actor_from_authorization,
+        app_settings,
+    )
+    add_mobile_routes(
         api,
         get_control_plane,
         actor_from_authorization,

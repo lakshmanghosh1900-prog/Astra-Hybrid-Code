@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Astra Mobile",
+    "slug": "astra-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "scheme": "astra",
+    "android": {
+      "package": "com.astra.mobile",
+      "permissions": ["POST_NOTIFICATIONS"],
+      "minSdkVersion": 26
+    },
+    "ios": {
+      "bundleIdentifier": "com.astra.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Authenticate local Astra session storage."
+      }
+    },
+    "plugins": ["expo-secure-store", "expo-notifications", "expo-sqlite"]
+  }
+}
