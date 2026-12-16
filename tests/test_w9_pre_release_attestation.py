@@ -20,6 +20,7 @@ from astra_coder.pre_release_attestation import (
     AttestationError,
     DeploymentObservation,
     LocalHeadObservation,
+    PreReleaseAttestationResult,
     RemoteHeadObservation,
     TargetAttestation,
     build_target_attestation,
@@ -145,6 +146,28 @@ def test_independent_attestation_passes_and_never_authorizes(tmp_path: Path) -> 
         assert TargetAttestation.model_validate_json(attestation.canonical()) == attestation
     finally:
         store.close()
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    (
+        ("release_authorized", True),
+        ("stage17_authorized", True),
+        ("production_authorized", True),
+        ("release_authorized", 1),
+        ("stage17_authorized", "true"),
+        ("production_authorized", 0),
+    ),
+)
+def test_pre_release_result_rejects_non_false_authorization_flags(field: str, value: Any) -> None:
+    with pytest.raises(ValueError, match="must remain False"):
+        PreReleaseAttestationResult(
+            allowed=True,
+            checks={"declared_scope": True},
+            blocking_reasons=(),
+            evaluated_at=OBSERVED,
+            **{field: value},
+        )
 
 
 @pytest.mark.parametrize(
