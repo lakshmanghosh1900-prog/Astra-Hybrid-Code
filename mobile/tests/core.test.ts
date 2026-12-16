@@ -125,6 +125,21 @@ test("tenant partitions isolate scopes and enforce request fencing", async () =>
   const advanced = await partition.advanceFence(ALICE_A);
   assert.equal(advanced, fence + 1);
   await assert.rejects(() => partition.getCache(ALICE_A, "tasks", fence), /stale_request_fence/);
+  await partition.putCache(ALICE_A, "notes", DIGEST_B);
+  await backend.write(partition.storeName, "__cache_marker", "1");
+  await assert.rejects(() => partition.clearCache(ALICE_B), /cross_tenant_access/);
+  await partition.clearCache(ALICE_A);
+  assert.equal(await partition.getCache(ALICE_A, "tasks"), null);
+  assert.equal(await partition.getCache(ALICE_A, "notes"), null);
+  assert.equal(await backend.read(partition.storeName, "__cache_marker"), null);
+  assert.deepEqual(
+    (await backend.keys(partition.storeName)).filter(
+      (key) => key.startsWith("cache:") || key === "__cache_marker",
+    ),
+    [],
+  );
+  // Non-cache entries (scope metadata and fence) survive a cache wipe.
+  assert.equal(await partition.fenceGeneration(ALICE_A), advanced);
   await partition.resetAppState(ALICE_A);
   assert.equal(await partition.getCache(ALICE_A, "tasks"), null);
 });

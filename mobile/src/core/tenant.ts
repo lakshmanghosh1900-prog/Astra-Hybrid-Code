@@ -6,6 +6,7 @@ export interface PartitionBackend {
   write(storeName: string, key: string, value: string): Promise<void>;
   remove(storeName: string, key: string): Promise<void>;
   clear(storeName: string): Promise<void>;
+  keys(storeName: string): Promise<readonly string[]>;
 }
 
 export class MemoryPartitionBackend implements PartitionBackend {
@@ -34,6 +35,10 @@ export class MemoryPartitionBackend implements PartitionBackend {
 
   async clear(storeName: string): Promise<void> {
     this.stores.delete(storeName);
+  }
+
+  async keys(storeName: string): Promise<readonly string[]> {
+    return [...this.partition(storeName).keys()].sort();
   }
 }
 
@@ -158,8 +163,17 @@ export class TenantPartition {
 
   async clearCache(active: MobileScope): Promise<void> {
     this.verify(active);
-    // The native backend scopes keys by prefix; here keys are cleared individually.
+    // The native backend scopes keys by prefix; here every cache entry is
+    // removed individually and the result is verified by reading keys back.
+    const keys = await this.backend.keys(this.storeName);
+    for (const key of keys) {
+      if (key.startsWith("cache:")) await this.backend.remove(this.storeName, key);
+    }
     await this.backend.remove(this.storeName, "__cache_marker");
+    const remaining = (await this.backend.keys(this.storeName)).filter(
+      (key) => key.startsWith("cache:") || key === "__cache_marker",
+    );
+    if (remaining.length > 0) throw new PartitionIsolationError("cache_clear_incomplete");
   }
 
   async fenceGeneration(active: MobileScope): Promise<number> {

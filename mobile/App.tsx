@@ -57,8 +57,16 @@ export default function App(): React.JSX.Element {
         storage,
         stopNetworkSync: () => setOffline(true),
         clearMemoryCache: () => setStatus("Memory cache cleared"),
-        clearLocalCache: () => setPending(0),
-        resetAppState: () => setDeepLink(""),
+        clearLocalCache: async () => {
+          if (activeScope) await queueBackend.wipeScopeDatabase(activeScope);
+          setPending(0);
+        },
+        resetAppState: async () => {
+          if (activeScope) await queueBackend.wipeScopeDatabase(activeScope);
+          setDeepLink("");
+          setPending(0);
+          setOffline(true);
+        },
         quarantineOfflineQueue: async (previous, next) => {
           if (!queue) {
             return {
@@ -75,7 +83,7 @@ export default function App(): React.JSX.Element {
         },
         setActiveScope: (scope) => setActiveScope(scope),
       }),
-    [queue, storage],
+    [activeScope, queue, queueBackend, storage],
   );
 
   useEffect(() => {
